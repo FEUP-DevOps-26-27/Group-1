@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from review_service.api import router
+from review_service.clients.tickets import close_tickets_client
 from review_service.db import engine
 from review_service.errors import ApiError, api_error_handler
 
@@ -12,6 +13,7 @@ from review_service.errors import ApiError, api_error_handler
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
+    await close_tickets_client()
     await engine.dispose()
 
 
