@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from review_service.api import router
 from review_service.db import engine
+from review_service.errors import ApiError, api_error_handler
 
 
 @asynccontextmanager
@@ -21,6 +22,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(router)
+app.add_exception_handler(ApiError, api_error_handler)
 
 
 @app.exception_handler(NotImplementedError)

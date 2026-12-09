@@ -111,7 +111,7 @@ def test_invalid_user_id_header_is_401(client: TestClient, seed: Seed, tickets: 
     event_id, _ = seed.ended_event()
 
     resp = client.post(
-        URL, json=body(event_id), headers={"X-User-Id": "not-a-uuid", "X-User-Role": "USER"}
+        URL, json=body(event_id), headers={"X-User-Id": "not-a-uuid", "X-User-Roles": "USER"}
     )
 
     assert_problem(resp, 401, "UNAUTHENTICATED")

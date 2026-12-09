@@ -138,9 +138,9 @@ def tickets() -> Iterator[FakeTickets]:
     app.dependency_overrides.pop(get_tickets_client, None)
 
 
-def user_headers(user_id: UUID, role: str = "USER") -> dict[str, str]:
-    """Identity as forwarded by the Gateway. Header names are an assumption until G4 confirms."""
-    return {"X-User-Id": str(user_id), "X-User-Role": role}
+def user_headers(user_id: UUID, roles: str = "USER") -> dict[str, str]:
+    """Identity as forwarded by the Gateway; `roles` is comma-separated, like the token claim."""
+    return {"X-User-Id": str(user_id), "X-User-Roles": roles}
 
 
 def body(
