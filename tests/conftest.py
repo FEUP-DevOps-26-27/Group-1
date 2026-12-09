@@ -1,0 +1,166 @@
+"""Shared fixtures and helpers for the endpoint tests (POST now; PATCH and DELETE later)."""
+
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from httpx import Response
+from sqlalchemy import Engine, create_engine, delete, select
+from sqlalchemy.orm import Session
+
+from review_service.clients.tickets import TicketsUnavailable, get_tickets_client
+from review_service.config import settings, sqlalchemy_url
+from review_service.main import app
+from review_service.models import EventStatus, Review, ReviewableEvent, Target
+
+
+@pytest.fixture(scope="module")
+def client() -> Iterator[TestClient]:
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture(scope="session")
+def db() -> Iterator[Engine]:
+    """Sync engine for seeding and inspecting rows. The app's async engine is bound to
+    TestClient's event loop, so the tests must not share it."""
+    engine = create_engine(sqlalchemy_url(settings.database_url), pool_pre_ping=True)
+    yield engine
+    engine.dispose()
+
+
+class Seed:
+    """Inserts rows directly and remembers the event IDs so they can be removed afterwards."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self.event_ids: set[UUID] = set()
+
+    def _event(self, status: EventStatus, venue_id: UUID | None) -> UUID:
+        event_id = uuid4()
+        self.event_ids.add(event_id)
+        with Session(self._engine) as session:
+            session.add(
+                ReviewableEvent(
+                    event_id=event_id,
+                    venue_id=venue_id,
+                    status=status,
+                    changed_at=datetime.now(UTC),
+                )
+            )
+            session.commit()
+        return event_id
+
+    def ended_event(self, venue_id: UUID | None = None) -> tuple[UUID, UUID]:
+        venue_id = venue_id or uuid4()
+        return self._event(EventStatus.ENDED, venue_id), venue_id
+
+    def ended_event_without_venue(self) -> UUID:
+        return self._event(EventStatus.ENDED, None)
+
+    def cancelled_event(self) -> UUID:
+        return self._event(EventStatus.CANCELLED, None)
+
+    def review(
+        self, user_id: UUID, event_id: UUID, target: Target, venue_id: UUID | None = None
+    ) -> UUID:
+        """An existing review, inserted directly."""
+        self.event_ids.add(event_id)
+        review_id = uuid4()
+        with Session(self._engine) as session:
+            session.add(
+                Review(
+                    review_id=review_id,
+                    user_id=user_id,
+                    event_id=event_id,
+                    target=target,
+                    venue_id=venue_id,
+                    rating=3,
+                    content=None,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            session.commit()
+        return review_id
+
+    def cleanup(self) -> None:
+        with Session(self._engine) as session:
+            session.execute(delete(Review).where(Review.event_id.in_(self.event_ids)))
+            session.execute(
+                delete(ReviewableEvent).where(ReviewableEvent.event_id.in_(self.event_ids))
+            )
+            session.commit()
+
+
+@pytest.fixture
+def seed(db: Engine) -> Iterator[Seed]:
+    seed = Seed(db)
+    yield seed
+    seed.cleanup()
+
+
+def stored_reviews(db: Engine, event_id: UUID) -> list[Review]:
+    """The reviews currently in the DB for an event."""
+    with Session(db) as session:
+        return list(session.scalars(select(Review).where(Review.event_id == event_id)))
+
+
+class FakeTickets:
+    """Same interface as `TicketsClient`. `result` is True, False, or `TicketsUnavailable`."""
+
+    def __init__(
+        self,
+        result: bool | type[TicketsUnavailable] = True,
+        on_call: Callable[[UUID, UUID], None] | None = None,
+    ) -> None:
+        self.result = result
+        self.on_call = on_call
+        self.calls: list[tuple[UUID, UUID]] = []
+
+    async def has_attended(self, event_id: UUID, user_id: UUID) -> bool:
+        self.calls.append((event_id, user_id))
+        if self.on_call:
+            self.on_call(event_id, user_id)
+        if self.result is TicketsUnavailable:
+            raise TicketsUnavailable
+        return bool(self.result)
+
+
+@pytest.fixture
+def tickets() -> Iterator[FakeTickets]:
+    """Replaces the Tickets client. Attended by default; change `tickets.result` per test."""
+    fake = FakeTickets()
+    app.dependency_overrides[get_tickets_client] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_tickets_client, None)
+
+
+def user_headers(user_id: UUID, role: str = "USER") -> dict[str, str]:
+    """Identity as forwarded by the Gateway. Header names are an assumption until G4 confirms."""
+    return {"X-User-Id": str(user_id), "X-User-Role": role}
+
+
+def body(
+    event_id: UUID | str,
+    target: Target | str = Target.EVENT,
+    rating: Any = 4,
+    content: str | None = "Great event",
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"eventId": str(event_id), "target": str(target), "rating": rating}
+    if content is not None:
+        payload["content"] = content
+    return payload
+
+
+def assert_problem(resp: Response, status: int, code: str) -> None:
+    """The response is an RFC 7807 problem in the report's §5.2.4 shape."""
+    assert resp.status_code == status, resp.text
+    assert resp.headers["content-type"] == "application/problem+json"
+    problem = resp.json()
+    assert problem["code"] == code
+    assert problem["status"] == status
+    for field in ("title", "detail"):
+        assert isinstance(problem[field], str) and problem[field], field
