@@ -21,7 +21,7 @@ Both start the API (with reload) and the broker consumer in one terminal; Ctrl-C
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
 | `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | local RabbitMQ and a fake Tickets (Docker) | manual testing, no Neon needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the same local fakes, until G3/G4 give us their URLs | day to day |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the same local fakes, until G3/G4 give us their URLs | day to day, CI tests |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs where it's deployed: `make api/run/consume ENV=prod` refuse |
 
 The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). The API takes the user from the Gateway's headers, so send them yourself:
@@ -52,4 +52,22 @@ Every consumer on the `reviews` queue gets a share of the messages, so stop any 
 ```sql
 SELECT * FROM reviewable_events ORDER BY changed_at DESC LIMIT 5;
 SELECT * FROM processed_messages ORDER BY processed_at DESC LIMIT 5;
+```
+
+## Migrations on merge
+
+`.github/workflows/migrate.yml` runs `alembic upgrade head` on the `production` and `dev` databases every time something is merged into `main` (and by hand from the Actions tab). Re-running is safe: a database that is already up to date is left alone. A failure on `dev` doesn't fail the run, because `dev` is often ahead of `main` (we migrate it from feature branches). Migrations reach production before the new code does, so keep them backwards compatible (add columns as nullable, drop things in a later PR).
+
+## Tests on pull requests
+
+`.github/workflows/test.yml` runs `pytest` on every pull request to `main` and again after each merge. Like `make test`, it uses the Neon dev database, so a PR that adds a migration needs it applied to dev first (`make migrate`).
+
+## CI setup (once, needs admin on the repo)
+
+Both workflows read `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. The repository secrets hold the dev database's (used by the tests and the dev migration), and the `production` environment overrides them with production's.
+
+```sh
+gh secret set -f .env.dev                    # repository secrets: dev
+gh api -X PUT repos/FEUP-DevOps-26-27/Group-1/environments/production
+gh secret set -f .env.prod --env production  # production environment: prod
 ```
