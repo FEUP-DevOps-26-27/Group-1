@@ -71,3 +71,24 @@ gh secret set -f .env.dev                    # repository secrets: dev
 gh api -X PUT repos/FEUP-DevOps-26-27/Group-1/environments/production
 gh secret set -f .env.prod --env production  # production environment: prod
 ```
+
+## Retries and dead-letter queue (WP4)
+
+A message the consumer fails to handle (say the database is down) is no longer redelivered forever. `dlq.capture_failure` stores it in `message_retries` and the consumer acks it. A retry loop, running inside the consumer process, runs it again through the same handler with exponential backoff: after the 1st, 2nd, 3rd and 4th failed attempt it waits 30 s, 1 min, 2 min and 4 min. After the 5th failed attempt the message moves to `dead_letter_messages` (reason `MAX_RETRIES`). If the failure cannot be stored either (the database is still down), the message goes back to the broker as before. The logic is in `src/review_service/dlq.py`; the hook is `on_failure` in `consumer/rabbitmq.py`.
+
+Handling is idempotent (`processed_messages`), so a retry or a replay of a message that was in fact applied is skipped as a `DUPLICATE`.
+
+An ADMIN (header `X-User-Roles: ADMIN`) manages the dead letters through `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call it directly on the service:
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/v1/admin/dead-letters?status=OPEN\|RESOLVED\|ALL` | List the messages we gave up on, newest first (default `OPEN`) |
+| `POST /api/v1/admin/dead-letters/{dlqId}/replay` | Run the message through the handler now. On success it is resolved; if it fails again it stays open (`502 REPLAY_FAILED`) |
+| `POST /api/v1/admin/dead-letters/{dlqId}/discard` | Give up on it for good. The row stays, with `resolvedAt` set, as an audit trail |
+
+Try it with the local broker (see above), making the handler fail, e.g. by stopping the database connection, and watch the rows with `make psql`:
+
+```sql
+SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
+SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messages ORDER BY dead_at DESC;
+```

@@ -14,6 +14,9 @@ def test_openapi_documents_every_endpoint(client: TestClient) -> None:
         ("GET", "/api/v1/ratings/events/{eventId}"),
         ("GET", "/api/v1/ratings/venues/{venueId}"),
         ("GET", "/api/v1/ratings/venues"),
+        ("GET", "/api/v1/admin/dead-letters"),
+        ("POST", "/api/v1/admin/dead-letters/{dlqId}/replay"),
+        ("POST", "/api/v1/admin/dead-letters/{dlqId}/discard"),
         ("GET", "/health"),
     }
 

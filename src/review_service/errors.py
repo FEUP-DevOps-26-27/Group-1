@@ -10,11 +10,15 @@ TITLES = {
     "UNAUTHENTICATED": "Unauthenticated",
     "NOT_ATTENDEE": "Not an attendee",
     "NOT_AUTHOR": "Not the author",
+    "FORBIDDEN": "Forbidden",
     "REVIEW_NOT_FOUND": "Review not found",
+    "DEAD_LETTER_NOT_FOUND": "Dead-letter message not found",
     "ALREADY_REVIEWED": "Already reviewed",
+    "ALREADY_RESOLVED": "Already resolved",
     "EVENT_NOT_ENDED": "Event not ended",
     "EVENT_CANCELLED": "Event cancelled",
     "INTERNAL_ERROR": "Internal error",
+    "REPLAY_FAILED": "Replay failed",
     "TICKETS_UNAVAILABLE": "Tickets unavailable",
 }
 

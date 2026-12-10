@@ -4,6 +4,7 @@ import asyncio
 import logging
 import signal
 import sys
+from contextlib import suppress
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ log = logging.getLogger("review_service.consumer")
 
 
 async def consume(broker_url: str) -> None:
+    from review_service import dlq
     from review_service.consumer import handler, rabbitmq
     from review_service.db import SessionLocal, engine
 
@@ -24,14 +26,22 @@ async def consume(broker_url: str) -> None:
 
     url = urlsplit(broker_url)
     log.info("Connecting to RabbitMQ at %s:%s", url.hostname, url.port)  # no credentials in logs
+    handle = partial(handler.handle, sessionmaker=SessionLocal)
+    # WP4: a message that fails is stored and acked; this task retries it with backoff, and after
+    # 5 attempts it ends in the dead-letter queue (see dlq.py).
+    retries = asyncio.create_task(dlq.run_retry_loop(SessionLocal, handle))
     try:
         await rabbitmq.run(
             broker_url,
             settings.broker_exchange,
             settings.broker_queue,
-            partial(handler.handle, sessionmaker=SessionLocal),
+            handle,
+            on_failure=partial(dlq.capture_failure, sessions=SessionLocal),
         )
     finally:
+        retries.cancel()
+        with suppress(asyncio.CancelledError):
+            await retries
         await engine.dispose()
 
 
