@@ -1,8 +1,30 @@
-.venv/
+# Python
 __pycache__/
-.ruff_cache/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Test and lint caches, coverage reports
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Secrets: real env files stay local, only the example is committed
 .env*
 !.env.example
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
 .DS_Store
+
+# Local agent notes
 CLAUDE.md
+AGENTS.md

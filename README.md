@@ -14,3 +14,12 @@ make dev            # http://127.0.0.1:8000/docs
 ```
 
 Every target runs against the `dev` branch unless you pass `ENV=prod`. Run `make` to list targets.
+
+## API docs
+
+With `make dev` running:
+
+- Swagger UI: http://127.0.0.1:8000/docs (try requests from the browser)
+- ReDoc: http://127.0.0.1:8000/redoc
+- The OpenAPI document is committed as `openapi.json`. After changing the API, run `make openapi`;
+  a test fails while the file is out of date.

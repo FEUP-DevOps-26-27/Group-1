@@ -294,7 +294,6 @@ def test_order_invalid_body_beats_event_not_ended(client: TestClient, tickets: F
 MISSING = object()
 
 
-@pytest.mark.xfail(reason="400 needs WP2's validation handler", strict=True)
 @pytest.mark.parametrize(
     ("field", "value"),
     [

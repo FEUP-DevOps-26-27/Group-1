@@ -66,7 +66,7 @@ class Review(Base):
     )
 
     review_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    user_id: Mapped[uuid.UUID]
+    user_id: Mapped[uuid.UUID] = mapped_column(index=True)
     event_id: Mapped[uuid.UUID] = mapped_column(index=True)
     target: Mapped[Target] = mapped_column(varchar(Target, 5))
     venue_id: Mapped[uuid.UUID | None] = mapped_column(index=True)  # set when target = VENUE
