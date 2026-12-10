@@ -1,15 +1,23 @@
+from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from review_service import models
 from review_service.auth import CurrentUser
-from review_service.models import Target
+from review_service.clients.tickets import TicketsClient, TicketsUnavailable, get_tickets_client
+from review_service.db import SessionDep
+from review_service.errors import ApiError
+from review_service.models import EventStatus, Target
 from review_service.schemas import Review, ReviewCreate, ReviewUpdate, problems
 
 router = APIRouter(prefix="/api/v1/reviews", tags=["reviews"])
 
 ReviewId = Annotated[UUID, Path(alias="reviewId")]
+TicketsDep = Annotated[TicketsClient, Depends(get_tickets_client)]
 
 
 @router.post(
@@ -25,9 +33,75 @@ ReviewId = Annotated[UUID, Path(alias="reviewId")]
         "TICKETS_UNAVAILABLE",
     ),
 )
-async def create_review(body: ReviewCreate, user: CurrentUser) -> Review:
-    """Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended)."""
-    raise NotImplementedError
+async def create_review(
+    body: ReviewCreate,
+    user: CurrentUser,
+    session: SessionDep,
+    tickets: TicketsDep,
+    response: Response,
+) -> Review:
+    """Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).
+
+    Checks run in the order of report §5.2.3. The body is validated first (by FastAPI), and
+    Tickets is only called once every check that uses our own DB has passed.
+    """
+    # The Event has ended, according to the local projection (never by calling G2).
+    event = await session.get(models.ReviewableEvent, body.event_id)
+    if event is None:
+        raise ApiError("EVENT_NOT_ENDED", f"Event {body.event_id} has not ended")
+    if event.status == EventStatus.CANCELLED:
+        raise ApiError("EVENT_CANCELLED", f"Event {body.event_id} was cancelled")
+    if body.target == Target.VENUE and event.venue_id is None:
+        # Defensive: event.ended always carries a venueId (§5.1), so this should not happen.
+        raise ApiError("EVENT_NOT_ENDED", f"Event {body.event_id} has no venue to review")
+
+    # Not reviewed yet (FR7: one review per user, Event and target).
+    already_reviewed = await session.scalar(
+        select(models.Review.review_id).where(
+            models.Review.user_id == user.user_id,
+            models.Review.event_id == body.event_id,
+            models.Review.target == body.target,
+        )
+    )
+    if already_reviewed is not None:
+        raise _already_reviewed()
+
+    # Attended (NFR4).
+    try:
+        attended = await tickets.has_attended(body.event_id, user.user_id)
+    except TicketsUnavailable as exc:
+        raise ApiError(
+            "TICKETS_UNAVAILABLE", "Tickets could not be reached to check attendance"
+        ) from exc
+    if not attended:
+        raise ApiError(
+            "NOT_ATTENDEE", f"The user has no ticket validated for event {body.event_id}"
+        )
+
+    review = models.Review(
+        review_id=uuid4(),
+        user_id=user.user_id,  # from the identity, never from the body (§6)
+        event_id=body.event_id,
+        target=body.target,
+        venue_id=event.venue_id if body.target == Target.VENUE else None,  # from the projection
+        rating=body.rating,
+        content=body.content,
+        created_at=datetime.now(UTC),
+        updated_at=None,
+    )
+    session.add(review)
+    try:
+        await session.commit()
+    except IntegrityError as exc:  # a parallel POST won the race on the unique constraint
+        await session.rollback()
+        raise _already_reviewed() from exc
+
+    response.headers["Location"] = f"{router.prefix}/{review.review_id}"
+    return Review.model_validate(review)
+
+
+def _already_reviewed() -> ApiError:
+    return ApiError("ALREADY_REVIEWED", "The user already reviewed this Event (or its Venue)")
 
 
 @router.get("")
