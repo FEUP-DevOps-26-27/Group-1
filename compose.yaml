@@ -1,0 +1,13 @@
+# Local RabbitMQ to try the broker consumer (`make broker`). Same version as G4's broker in
+# production (RabbitMQ 3.13 on Amazon MQ).
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports:
+      - "5672:5672" # AMQP
+      - "15672:15672" # management UI: http://localhost:15672 (guest / guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
