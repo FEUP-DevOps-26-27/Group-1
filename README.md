@@ -86,7 +86,11 @@ make poison ENV=local                                            # terminal 2
 
 Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
 
-An ADMIN manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call the service directly, sending `X-User-Id` and `X-User-Roles: ADMIN`:
+An ADMIN manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call the service directly, sending `X-User-Id` and `X-User-Roles: ADMIN`. Like every endpoint of this service, these trust the identity headers, because we assume (report §6) that the service is reachable only through the Gateway, which validates the token and sets them. Enforcing that (private network, no public port) is part of the deployment, not of this repository.
+
+A message that is not valid (broken JSON, a field of the wrong type) is not retried, because it would fail the same way every time. The consumer logs why (`IGNORED invalid message: ...`) and drops it, as report §5.1.1 says, so it never reaches the dead-letter queue. Only valid messages that kept failing end up there.
+
+The endpoints:
 
 | Endpoint | What it does |
 |---|---|

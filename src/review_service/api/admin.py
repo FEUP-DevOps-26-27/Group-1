@@ -2,6 +2,9 @@
 
 ADMIN only. The Gateway (G4) routes only `/api/v1/reviews*` and `/api/v1/ratings*` to us, so these
 are reached directly (operations, demos), with `X-User-Id` and `X-User-Roles: ADMIN`.
+
+Like every endpoint here, they trust the identity headers, which only the Gateway can set because
+the service is reachable only through it (report §6). That is a property of the deployment (G4).
 """
 
 from datetime import datetime

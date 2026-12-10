@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import Engine, delete, select
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -276,23 +276,6 @@ def test_fifth_failure_moves_the_message_to_the_dead_letter_queue(harness: Harne
     assert dead.type == "EventCompleted"
 
 
-def test_invalid_message_goes_straight_to_the_dead_letter_queue(harness: Harness) -> None:
-    raw = '{"messageId": "not closed'
-
-    entry = harness.run(
-        lambda s: dlq.dead_letter_invalid(s, raw=raw, error="Malformed JSON", now=T0)
-    )
-    harness.dlq_ids.add(entry.dlq_id)
-
-    with Session(harness.db) as session:
-        stored = session.get(DeadLetterMessage, entry.dlq_id)
-    assert stored is not None
-    assert stored.reason is DeadLetterReason.INVALID
-    assert stored.payload == raw
-    assert (stored.message_id, stored.type, stored.attempts) == (None, None, 0)
-    assert stored.last_error == "Malformed JSON"
-
-
 # ---- The consumer's failure hook --------------------------------------------------------------
 
 
@@ -312,22 +295,19 @@ def test_a_failed_message_is_stored_as_received(harness: Harness) -> None:
     assert retry.last_error == "ConnectionError: db down"
 
 
-def test_a_failed_message_that_cannot_be_read_is_dead_lettered(harness: Harness) -> None:
+def test_a_failed_message_that_cannot_be_read_is_logged_and_dropped(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
     raw = b"\xff\xfe not json"
-    marker = f"unreadable-{uuid4()}"  # nothing else in the shared table has this error
-
-    outcome = capture(harness, raw, RuntimeError(marker))
-
-    assert outcome is Outcome.DEAD_LETTERED
     with Session(harness.db) as session:
-        error = f"RuntimeError: {marker}"
-        [dead] = session.scalars(
-            select(DeadLetterMessage).where(DeadLetterMessage.last_error == error)
-        )
-    harness.dlq_ids.add(dead.dlq_id)
-    assert dead.reason is DeadLetterReason.INVALID
-    assert dead.message_id is None
-    assert dead.attempts == 0
+        retries_before = session.scalar(select(func.count()).select_from(MessageRetry))
+
+    outcome = capture(harness, raw, RuntimeError("boom"))
+
+    assert outcome is Outcome.DROPPED  # nothing to retry: it would fail the same way every time
+    assert "Dropping a message that is not valid (RuntimeError: boom)" in caplog.text
+    with Session(harness.db) as session:
+        assert session.scalar(select(func.count()).select_from(MessageRetry)) == retries_before
 
 
 # ---- Retrying ---------------------------------------------------------------------------------

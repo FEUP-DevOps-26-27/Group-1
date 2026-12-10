@@ -2079,8 +2079,7 @@
       "DeadLetterReason": {
         "type": "string",
         "enum": [
-          "MAX_RETRIES",
-          "INVALID"
+          "MAX_RETRIES"
         ],
         "title": "DeadLetterReason"
       },

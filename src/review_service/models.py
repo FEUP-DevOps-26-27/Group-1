@@ -38,7 +38,6 @@ class InvitationStatus(StrEnum):
 
 class DeadLetterReason(StrEnum):
     MAX_RETRIES = "MAX_RETRIES"
-    INVALID = "INVALID"
 
 
 class DeadLetterResolution(StrEnum):

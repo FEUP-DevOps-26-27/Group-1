@@ -304,7 +304,7 @@ def test_failed_replay_stays_open_with_the_new_error(
 def test_a_message_the_handler_ignores_cannot_be_replayed(
     client: TestClient, rows: Rows, handle: FakeHandle
 ) -> None:
-    dlq_id, _, _ = rows.add(payload='{"messageId": "not closed', reason=DeadLetterReason.INVALID)
+    dlq_id, _, _ = rows.add(payload='{"messageId": "not closed')
     handle.result = HandlerOutcome.IGNORED
 
     resp = client.post(f"{BASE}/{dlq_id}/replay", headers=ADMIN)

@@ -74,6 +74,7 @@ DEFAULT_POLICY = policy_from(settings)  # RETRY_MAX_ATTEMPTS, RETRY_BASE_DELAY_S
 class Outcome(StrEnum):
     RETRYING = "RETRYING"  # kept in message_retries, will be tried again
     DEAD_LETTERED = "DEAD_LETTERED"  # gave up: moved to dead_letter_messages
+    DROPPED = "DROPPED"  # not a message we understand, so nothing to retry: logged, then acked
 
 
 class MessageRejected(Exception):
@@ -152,33 +153,6 @@ async def record_failure(
     return Outcome.DEAD_LETTERED
 
 
-async def dead_letter_invalid(
-    session: AsyncSession,
-    *,
-    raw: str | bytes,
-    error: str,
-    message_id: UUID | None = None,
-    type: str | None = None,
-    now: datetime | None = None,
-) -> DeadLetterMessage:
-    """A message we cannot handle at all, kept as received for a person to look at."""
-    body = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
-    entry = DeadLetterMessage(
-        dlq_id=uuid4(),
-        message_id=message_id,
-        type=type,
-        payload=body,
-        reason=DeadLetterReason.INVALID,
-        last_error=error,
-        attempts=0,
-        dead_at=now or _now(),
-    )
-    session.add(entry)
-    await session.flush()
-    log.error("Invalid message dead-lettered (%s): %s", type or "unknown type", error)
-    return entry
-
-
 async def capture_failure(
     body: bytes,
     exc: Exception,
@@ -188,6 +162,9 @@ async def capture_failure(
 ) -> Outcome:
     """The consumer's failure hook: store the failed message, in its own transaction.
 
+    A body that is not a valid message cannot be retried (it would fail the same way every time),
+    so it is only logged, like the handler does with invalid messages (report §5.1.1).
+
     Raises if the database is down too. The consumer then hands the message back to the broker.
     """
     error = _describe(exc)
@@ -195,9 +172,8 @@ async def capture_failure(
         message = parse(body)
         payload = json.loads(body)
     except InvalidMessage, ValueError:
-        async with sessions.begin() as session:
-            await dead_letter_invalid(session, raw=body, error=error)
-        return Outcome.DEAD_LETTERED
+        log.error("Dropping a message that is not valid (%s); body: %.500r", error, body)
+        return Outcome.DROPPED
     async with sessions.begin() as session:
         return await record_failure(
             session,
