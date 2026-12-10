@@ -65,7 +65,13 @@ class Seed:
         return self._event(EventStatus.CANCELLED, None)
 
     def review(
-        self, user_id: UUID, event_id: UUID, target: Target, venue_id: UUID | None = None
+        self,
+        user_id: UUID,
+        event_id: UUID,
+        target: Target,
+        venue_id: UUID | None = None,
+        rating: int = 3,
+        content: str | None = None,
     ) -> UUID:
         """An existing review, inserted directly."""
         self.event_ids.add(event_id)
@@ -78,8 +84,8 @@ class Seed:
                     event_id=event_id,
                     target=target,
                     venue_id=venue_id,
-                    rating=3,
-                    content=None,
+                    rating=rating,
+                    content=content,
                     created_at=datetime.now(UTC),
                 )
             )

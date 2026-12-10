@@ -125,9 +125,32 @@ async def get_review(review_id: ReviewId) -> Review:
     "/{reviewId}",
     responses=problems("VALIDATION_ERROR", "UNAUTHENTICATED", "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
 )
-async def update_review(review_id: ReviewId, body: ReviewUpdate, user: CurrentUser) -> Review:
-    """Edit rating and/or comment. Author only."""
-    raise NotImplementedError
+async def update_review(
+    review_id: ReviewId, body: ReviewUpdate, user: CurrentUser, session: SessionDep
+) -> Review:
+    """Edit rating and/or comment. Author only (ADMIN can delete, not edit).
+
+    `"content": null` removes the comment; an omitted field is left as it is.
+    """
+    fields = body.model_fields_set
+    if not fields:
+        raise ApiError("VALIDATION_ERROR", "Send rating and/or content to change")
+    if "rating" in fields and body.rating is None:
+        raise ApiError("VALIDATION_ERROR", "rating cannot be null")
+
+    review = await session.get(models.Review, review_id)
+    if review is None:
+        raise ApiError("REVIEW_NOT_FOUND", f"Review {review_id} does not exist")
+    if review.user_id != user.user_id:
+        raise ApiError("NOT_AUTHOR", "Only the author can edit this review")
+
+    if "rating" in fields and body.rating is not None:
+        review.rating = body.rating
+    if "content" in fields:
+        review.content = body.content
+    review.updated_at = datetime.now(UTC)
+    await session.commit()
+    return Review.model_validate(review)
 
 
 @router.delete(

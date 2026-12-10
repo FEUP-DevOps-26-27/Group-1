@@ -20,7 +20,7 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
-Stars = Annotated[int, Field(ge=1, le=5)]
+Stars = Annotated[int, Field(ge=1, le=5, strict=True)]  # JSON "4" or true is not a rating
 Comment = Annotated[str, Field(max_length=2000)]
 
 
@@ -32,6 +32,10 @@ class ReviewCreate(CamelModel):
 
 
 class ReviewUpdate(CamelModel):
+    """`eventId`, `target` and anything unknown are rejected: a review can't be moved (§5.2.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
     rating: Stars | None = None
     content: Comment | None = Field(None, description="`null` removes the comment")
 

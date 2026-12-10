@@ -551,7 +551,7 @@
           "reviews"
         ],
         "summary": "Update Review",
-        "description": "Edit rating and/or comment. Author only.",
+        "description": "Edit rating and/or comment. Author only (ADMIN can delete, not edit).\n\n`\"content\": null` removes the comment; an omitted field is left as it is.",
         "operationId": "update_review_api_v1_reviews__reviewId__patch",
         "parameters": [
           {
@@ -1376,8 +1376,10 @@
             "description": "`null` removes the comment"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "title": "ReviewUpdate"
+        "title": "ReviewUpdate",
+        "description": "`eventId`, `target` and anything unknown are rejected: a review can't be moved (\u00a75.2.3)."
       },
       "Target": {
         "type": "string",
