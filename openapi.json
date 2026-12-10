@@ -12,25 +12,39 @@
           "reviews"
         ],
         "summary": "Create Review",
-        "description": "Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).",
+        "description": "Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).\n\nChecks run in the order of report \u00a75.2.3. The body is validated first (by FastAPI), and\nTickets is only called once every check that uses our own DB has passed.",
         "operationId": "create_review_api_v1_reviews_post",
         "parameters": [
           {
             "name": "X-User-Id",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "X-User-Id"
             }
           },
           {
-            "name": "X-User-Role",
+            "name": "X-User-Roles",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Role"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Roles"
             }
           }
         ],
@@ -537,7 +551,7 @@
           "reviews"
         ],
         "summary": "Update Review",
-        "description": "Edit rating and/or comment. Author only.",
+        "description": "Edit rating and/or comment. Author only (ADMIN can delete, not edit).\n\n`\"content\": null` removes the comment; an omitted field is left as it is.",
         "operationId": "update_review_api_v1_reviews__reviewId__patch",
         "parameters": [
           {
@@ -553,19 +567,33 @@
           {
             "name": "X-User-Id",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "X-User-Id"
             }
           },
           {
-            "name": "X-User-Role",
+            "name": "X-User-Roles",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Role"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Roles"
             }
           }
         ],
@@ -771,7 +799,7 @@
           "reviews"
         ],
         "summary": "Delete Review",
-        "description": "Delete a review. Author or ADMIN (moderation).",
+        "description": "Delete a review. Author or ADMIN (moderation, FR8).",
         "operationId": "delete_review_api_v1_reviews__reviewId__delete",
         "parameters": [
           {
@@ -787,19 +815,33 @@
           {
             "name": "X-User-Id",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "X-User-Id"
             }
           },
           {
-            "name": "X-User-Role",
+            "name": "X-User-Roles",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Role"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Roles"
             }
           }
         ],
@@ -1334,16 +1376,10 @@
             "description": "`null` removes the comment"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "title": "ReviewUpdate"
-      },
-      "Role": {
-        "type": "string",
-        "enum": [
-          "USER",
-          "ADMIN"
-        ],
-        "title": "Role"
+        "title": "ReviewUpdate",
+        "description": "`eventId`, `target` and anything unknown are rejected: a review can't be moved (\u00a75.2.3)."
       },
       "Target": {
         "type": "string",

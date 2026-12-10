@@ -1,15 +1,6 @@
 from uuid import uuid4
 
-import pytest
 from fastapi.testclient import TestClient
-
-from review_service.main import app
-
-
-@pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as client:
-        yield client
 
 
 def test_openapi_documents_every_endpoint(client: TestClient) -> None:
