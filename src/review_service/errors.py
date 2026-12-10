@@ -38,7 +38,6 @@ ERRORS: dict[str, ErrorType] = {
     "EVENT_NOT_ENDED": ErrorType(422, "Event not ended"),
     "EVENT_CANCELLED": ErrorType(422, "Event cancelled"),
     "INTERNAL_ERROR": ErrorType(500, "Internal error"),
-    "NOT_IMPLEMENTED": ErrorType(501, "Not implemented"),
     "TICKETS_UNAVAILABLE": ErrorType(503, "Tickets unavailable"),
 }
 
@@ -82,10 +81,6 @@ async def _http_error(_: Request, exc: HTTPException) -> JSONResponse:
     return problem(int(status), status.phrase, status.name, str(exc.detail), exc.headers)
 
 
-async def _not_implemented(_: Request, __: NotImplementedError) -> JSONResponse:
-    return problem_for("NOT_IMPLEMENTED", "This endpoint is not implemented yet")
-
-
 async def _unexpected_error(_: Request, __: Exception) -> JSONResponse:
     """Never leak internals. The server still logs the traceback."""
     return problem_for("INTERNAL_ERROR", "Unexpected error")
@@ -95,7 +90,6 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(HTTPException, _http_error)
-    app.add_exception_handler(NotImplementedError, _not_implemented)
     app.add_exception_handler(Exception, _unexpected_error)
 
 

@@ -43,6 +43,10 @@ class ReviewCreate(CamelModel):
 
 
 class ReviewUpdate(CamelModel):
+    """`eventId`, `target` and anything unknown are rejected: a review can't be moved (§5.2.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
     rating: Stars | None = None
     content: Comment | None = Field(None, description="`null` removes the comment")
 

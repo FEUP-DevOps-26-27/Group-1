@@ -1,0 +1,39 @@
+# Local services for `make local` and `make dev`. Production uses Neon, G4's broker and G3's Tickets.
+services:
+  # Same version as G4's broker in production (RabbitMQ 3.13 on Amazon MQ).
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports:
+      - "5672:5672" # AMQP
+      - "15672:15672" # management UI: http://localhost:15672 (guest / guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  # ENV=local only (`make local`): a throwaway database instead of Neon, for manual testing.
+  # Same major version as Neon (Postgres 18).
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: reviews
+    ports:
+      - "5432:5432"
+    healthcheck:
+      # Over TCP: while it initialises, Postgres runs a temporary server on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "reviews"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # A fake G3 Tickets on :8081. Its answers are the JSON files in mocks/tickets/mappings:
+  # every user attended, except two fixed userIds (see the README).
+  tickets:
+    image: wiremock/wiremock:3.13.2
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./mocks/tickets:/home/wiremock:ro

@@ -1,0 +1,31 @@
+# Runs the test suite on every pull request to main, and on main after a merge.
+# Like `make test`, the tests use the Neon dev database: DATABASE_URL and DATABASE_URL_UNPOOLED
+# come from the repository secrets (the dev values, see the README).
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: # run it again by hand from the Actions tab
+
+permissions:
+  contents: read
+
+# A new push to the same PR cancels the run that's still going for the previous one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Run the tests
+        run: uv run --frozen pytest

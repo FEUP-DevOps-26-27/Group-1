@@ -83,6 +83,9 @@ class ReviewableEvent(Base):
 
     event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     venue_id: Mapped[uuid.UUID | None]
+    # The promoter's userId (same id as the Gateway's X-User-Id), so promoters can't review their
+    # own Event. NULL until G2 sends it in EventCompleted.
+    promoter_user_id: Mapped[uuid.UUID | None]
     status: Mapped[EventStatus] = mapped_column(varchar(EventStatus, 10))
     changed_at: Mapped[datetime]
     invite_after: Mapped[datetime | None]  # endedAt + 2 h
