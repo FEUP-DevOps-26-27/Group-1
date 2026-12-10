@@ -3,11 +3,18 @@ ENV ?= dev
 BRANCH := $(if $(filter prod,$(ENV)),production,dev)
 RUN := uv run --env-file .env.$(ENV)
 
+# In dev the consumer uses the local RabbitMQ from compose.yaml (`make broker`). In prod BROKER_URL
+# is G4's broker and stays unset until we have it (the consumer then logs an error and exits).
+ifeq ($(ENV),dev)
+export BROKER_URL ?= amqp://guest:guest@localhost:5672/
+endif
+
 .DEFAULT_GOAL := help
-.PHONY: help setup dev run migrate migration downgrade psql reset-dev test lint format openapi clean
+.PHONY: help setup dev run consume broker broker-down publish migrate migration downgrade psql \
+	reset-dev test lint format openapi clean
 
 help: ## List targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 setup: ## Install deps and pull both Neon branches' env files (needs `neon login`)
 	uv sync
@@ -19,6 +26,19 @@ dev: ## Run the API with auto-reload on :8000
 
 run: ## Run the API in production mode
 	$(RUN) fastapi run
+
+consume: ## Run the broker consumer (G2's EventCompleted/EventCancelled -> reviewable_events)
+	$(RUN) python -m review_service.consumer
+
+broker: ## Start a local RabbitMQ (UI on http://localhost:15672, guest/guest)
+	docker compose up -d --wait rabbitmq
+
+broker-down: ## Stop the local RabbitMQ (its queues and messages are discarded)
+	docker compose down
+
+publish: ## Publish a sample G2 message: make publish type=completed|cancelled|invalid [event= place= promoter= msg=]
+	$(RUN) python scripts/publish.py $(or $(type),completed) $(if $(event),--event $(event)) \
+		$(if $(place),--place $(place)) $(if $(msg),--msg $(msg)) $(if $(promoter),--promoter $(promoter))
 
 migrate: ## Apply pending migrations
 	$(RUN) alembic upgrade head

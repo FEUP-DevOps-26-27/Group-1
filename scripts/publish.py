@@ -1,0 +1,111 @@
+"""Publish a sample G2 message to the LOCAL broker, to watch the consumer work.
+
+    make publish type=completed                      # a new Event ends (random ids)
+    make publish type=completed msg=<messageId>      # same messageId again → DUPLICATE
+    make publish type=completed promoter=<userId>    # choose the promoter's userId
+    make publish type=cancelled event=<eventId>      # cancel that Event
+    make publish type=invalid                        # malformed → IGNORED
+
+It publishes like the cross-group broker rule asks of G2: it declares the same durable topic
+exchange, sends a persistent message with the type as routing key, and waits for the broker's
+confirmation.
+"""
+
+import argparse
+import asyncio
+import json
+import sys
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import aio_pika
+from aio_pika.exceptions import DeliveryError
+
+from review_service.config import settings
+from review_service.consumer.messages import EVENT_CANCELLED, EVENT_COMPLETED
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def build(args: argparse.Namespace) -> tuple[str, dict]:
+    # G2's format: UTC with milliseconds, e.g. 2026-12-20T23:05:00.000Z
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    header = {"messageId": str(args.msg or uuid4()), "schemaVersion": 1, "occurredAt": now}
+    event_id = str(args.event or uuid4())
+    match args.kind:
+        case "completed":
+            payload = {
+                "eventId": event_id,
+                "placeId": str(args.place or uuid4()),
+                "completedAt": now,
+                "promoterUserId": str(args.promoter or uuid4()),
+            }
+            return EVENT_COMPLETED, {**header, "type": EVENT_COMPLETED, "payload": payload}
+        case "cancelled":
+            payload = {"eventId": event_id, "reason": "Sample", "reservationId": str(uuid4())}
+            return EVENT_CANCELLED, {**header, "type": EVENT_CANCELLED, "payload": payload}
+        case _:  # invalid: routed like a real EventCompleted, but its body breaks the contract
+            body = {**header, "type": EVENT_COMPLETED, "schemaVersion": 2}
+            return EVENT_COMPLETED, {**body, "payload": {"eventId": "not-a-uuid"}}
+
+
+async def publish(url: str, routing_key: str, body: dict) -> None:
+    async with await aio_pika.connect(url) as connection:
+        channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
+        exchange = await channel.declare_exchange(
+            settings.broker_exchange, aio_pika.ExchangeType.TOPIC, durable=True
+        )
+        message = aio_pika.Message(
+            json.dumps(body).encode(),
+            content_type="application/json",
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            message_id=body["messageId"],
+            type=body["type"],
+        )
+        # mandatory: the broker hands it back (instead of silently dropping it) if no queue is bound
+        await exchange.publish(message, routing_key=routing_key, mandatory=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("kind", choices=["completed", "cancelled", "invalid"])
+    parser.add_argument("--event", type=UUID, help="eventId (default: random)")
+    parser.add_argument("--place", type=UUID, help="placeId (default: random)")
+    parser.add_argument("--msg", type=UUID, help="messageId; reuse one to test duplicates")
+    parser.add_argument("--promoter", type=UUID, help="promoter's userId (default: random)")
+    parser.add_argument("--force", action="store_true", help="allow a non-local broker")
+    args = parser.parse_args()
+
+    url = settings.broker_url
+    if not url:
+        sys.exit("BROKER_URL is not set. Run `make broker` and publish with `make publish`.")
+    host = urlsplit(url).hostname
+    if host not in LOCAL_HOSTS and not args.force:
+        sys.exit(
+            f"Refusing to publish fake G2 messages to {host}: other groups consume them "
+            "(G3 refunds on EventCancelled). Use the local broker, or --force if you're sure."
+        )
+
+    routing_key, body = build(args)
+    try:
+        asyncio.run(publish(url, routing_key, body))
+    except DeliveryError:
+        sys.exit(
+            f"Not delivered: no queue is bound to exchange {settings.broker_exchange!r} for "
+            f"{routing_key!r}, so RabbitMQ would have dropped it. Run `make consume` once (it "
+            "declares and binds our queue), then publish again."
+        )
+
+    print(f"Published {routing_key} to exchange {settings.broker_exchange!r}, confirmed:")
+    print(json.dumps(body, indent=2))
+    if args.kind == "completed":
+        event_id, message_id = body["payload"]["eventId"], body["messageId"]
+        print("\nNext, try:")
+        print(f"  make publish type=completed msg={message_id}   # duplicate")
+        print(f"  make publish type=cancelled event={event_id}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
