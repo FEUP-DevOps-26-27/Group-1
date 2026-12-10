@@ -21,9 +21,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from review_service import dlq
-from review_service.config import settings, sqlalchemy_url
+from review_service.config import Settings, settings, sqlalchemy_url
 from review_service.consumer import handler
+from review_service.consumer.handler import INVITE_DELAY
 from review_service.consumer.handler import Outcome as HandlerOutcome
+from review_service.consumer.messages import EventCompleted, parse
 from review_service.dlq import Outcome
 from review_service.models import (
     DeadLetterMessage,
@@ -35,7 +37,7 @@ from review_service.models import (
 )
 
 T0 = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
-POLICY = dlq.DEFAULT_POLICY
+POLICY = dlq.RetryPolicy()  # explicit: the tests must not depend on RETRY_* in the local .env
 
 
 def message(message_id: UUID, event_id: UUID) -> dict[str, Any]:
@@ -85,12 +87,15 @@ class Harness:
                 type="EventCompleted",
                 payload=payload,
                 error=error,
+                policy=POLICY,
                 now=now,
             )
         )
 
     def retry_due(self, handle: dlq.Handle, now: datetime) -> int:
-        return asyncio.run(dlq.retry_due(self.sessions, handle, now=now, only=self.message_ids))
+        return asyncio.run(
+            dlq.retry_due(self.sessions, handle, policy=POLICY, now=now, only=self.message_ids)
+        )
 
     def retry(self, message_id: UUID) -> MessageRetry | None:
         with Session(self.db) as session:
@@ -146,6 +151,59 @@ class Handle:
         if self.error:
             raise self.error
         return self.result
+
+
+# ---- Settings ---------------------------------------------------------------------------------
+
+
+def config(**retry: Any) -> Settings:
+    return Settings(database_url="postgresql://x", database_url_unpooled="postgresql://y", **retry)
+
+
+def test_the_defaults_are_the_ones_in_the_report() -> None:
+    assert dlq.policy_from(config()) == dlq.RetryPolicy(
+        max_attempts=5, base_delay=timedelta(seconds=30), poll_interval=10.0
+    )
+
+
+def test_the_timing_can_be_changed_for_a_demo() -> None:
+    policy = dlq.policy_from(config(retry_max_attempts=3, retry_base_delay_s=2, retry_poll_s=0.5))
+
+    assert policy.max_attempts == 3
+    assert [policy.delay(n) for n in (1, 2)] == [timedelta(seconds=2), timedelta(seconds=4)]
+    assert policy.poll_interval == 0.5
+
+
+@pytest.mark.parametrize(
+    "bad", [{"retry_max_attempts": 0}, {"retry_base_delay_s": -1}, {"retry_poll_s": 0}]
+)
+def test_nonsense_timing_is_rejected(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        config(**bad)
+
+
+def test_the_poison_message_is_valid_but_cannot_be_applied() -> None:
+    """`make poison` relies on this: the consumer accepts the message, and the handler cannot
+    compute the invitation time of an Event that ended at the very end of year 9999."""
+    body = dlq.json.dumps(
+        {
+            "messageId": str(uuid4()),
+            "type": "EventCompleted",
+            "schemaVersion": 1,
+            "occurredAt": "2026-12-10T12:00:00.000Z",
+            "payload": {
+                "eventId": str(uuid4()),
+                "placeId": str(uuid4()),
+                "completedAt": "9999-12-31T23:59:59.000Z",
+            },
+        }
+    ).encode()
+
+    message = parse(body)
+
+    assert isinstance(message, EventCompleted)
+    with pytest.raises(OverflowError):
+        message.payload.completed_at + INVITE_DELAY
 
 
 # ---- Recording failures -----------------------------------------------------------------------
@@ -230,7 +288,7 @@ def test_invalid_message_goes_straight_to_the_dead_letter_queue(harness: Harness
 
 
 def capture(harness: Harness, body: bytes, error: Exception) -> Outcome:
-    return asyncio.run(dlq.capture_failure(body, error, harness.sessions))
+    return asyncio.run(dlq.capture_failure(body, error, harness.sessions, policy=POLICY))
 
 
 def test_a_failed_message_is_stored_as_received(harness: Harness) -> None:

@@ -32,6 +32,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from review_service.config import Settings, settings
 from review_service.consumer.handler import Outcome as HandlerOutcome
 from review_service.consumer.messages import InvalidMessage, parse
 from review_service.errors import ApiError
@@ -54,7 +55,15 @@ class RetryPolicy:
         return self.base_delay * 2 ** (attempts - 1)
 
 
-DEFAULT_POLICY = RetryPolicy()
+def policy_from(config: Settings) -> RetryPolicy:
+    return RetryPolicy(
+        max_attempts=config.retry_max_attempts,
+        base_delay=timedelta(seconds=config.retry_base_delay_s),
+        poll_interval=config.retry_poll_s,
+    )
+
+
+DEFAULT_POLICY = policy_from(settings)  # RETRY_MAX_ATTEMPTS, RETRY_BASE_DELAY_S, RETRY_POLL_S
 
 
 class Outcome(StrEnum):
