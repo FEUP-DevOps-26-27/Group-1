@@ -1,40 +1,53 @@
 # Review & Rating Service (G1)
 
-FastAPI service for reviews and aggregate ratings of Events and Venues. Postgres lives on Neon, with two branches: `production` and `dev`.
+FastAPI service for reviews and aggregate ratings of Events and Venues. Postgres lives on Neon, with two branches: `production` and `dev`; for manual testing everything can also run locally in Docker.
 
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/) and the Neon CLI (`npm i -g neon`).
+Requires [uv](https://docs.astral.sh/uv/), Docker (e.g. `colima start`) and, for the Neon databases, the Neon CLI (`npm i -g neon`).
 
 ```sh
-neon login
-make setup          # install deps + pull .env.dev / .env.prod from Neon
-make migrate        # apply migrations to dev (ENV=prod for production)
-make dev            # http://127.0.0.1:8000/docs
+make local    # everything on this machine: http://127.0.0.1:8000/docs
+make dev      # the same, on the Neon dev branch (first: `neon login` and `make setup`)
+make down     # stop the Docker services
 ```
 
-Every target runs against the `dev` branch unless you pass `ENV=prod`. Run `make` to list targets.
+Both start the API (with reload) and the broker consumer in one terminal; Ctrl-C stops both. Run `make` to list every target.
+
+## Environments
+
+`ENV` picks the configuration, `config/$(ENV).env` (committed, no secrets). Every target takes it, e.g. `make psql ENV=local`, `make test ENV=local`.
+
+| `ENV` | Database | Broker, Tickets | Used for |
+|---|---|---|---|
+| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | local RabbitMQ and a fake Tickets (Docker) | manual testing, no Neon needed |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the same local fakes, until G3/G4 give us their URLs | day to day |
+| `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs where it's deployed: `make api/run/consume ENV=prod` refuse |
+
+The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). The API takes the user from the Gateway's headers, so send them yourself:
+
+```sh
+curl -X POST localhost:8000/api/v1/reviews -H "X-User-Id: $(uuidgen)" -H "X-User-Roles: USER" \
+  -H "Content-Type: application/json" -d '{"eventId": "<an ended event>", "target": "EVENT", "rating": 5}'
+```
 
 ## Broker consumer (WP3)
 
-A separate worker (`make consume`, i.e. `python -m review_service.consumer`) consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
+The consumer (`make consume`, i.e. `python -m review_service.consumer`, started by `make local` and `make dev`) consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
 
-`BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the worker then logs an error and exits. In dev the Makefile points it at a local RabbitMQ. RabbitMQ drops messages that match no queue, so in production the worker must have started once (declaring and binding our `reviews` queue) before G2 publishes anything.
+In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and exits. RabbitMQ drops messages that match no queue, so in production the consumer must have started once (declaring and binding our `reviews` queue) before G2 publishes anything.
 
-Try it against the Neon dev branch:
+With `make local` (or `make dev`) running, in a second terminal:
 
 ```sh
-make broker                                   # local RabbitMQ, UI on http://localhost:15672 (guest/guest)
-make consume                                  # terminal 1: the worker
-make publish type=completed                   # terminal 2: an Event ends → PROCESSED → ENDED
-make publish type=completed msg=<messageId>   # same messageId again → DUPLICATE
-make publish type=cancelled event=<eventId>   # → CANCELLED
-make publish type=invalid                     # → IGNORED (logged)
-make publish type=completed promoter=<userId> # choose the promoter's userId
-make broker-down                              # stop it (queues are discarded)
+make publish ENV=local type=completed                   # an Event ends → PROCESSED → ENDED
+make publish ENV=local type=completed msg=<messageId>   # same messageId again → DUPLICATE
+make publish ENV=local type=cancelled event=<eventId>   # → CANCELLED
+make publish ENV=local type=invalid                     # → IGNORED (logged)
+make publish ENV=local type=completed promoter=<userId> # choose the promoter's userId
 ```
 
-Stop the worker, publish, and the message waits in the `reviews` queue until you start it again. `make publish` refuses to send to any broker other than localhost. To see the rows, run `make psql`:
+Every consumer on the `reviews` queue gets a share of the messages, so stop any other `make consume` first. Stop the consumer, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, guest/guest). `make publish` refuses to send to any broker other than localhost. To see the rows, `make psql ENV=local`:
 
 ```sql
 SELECT * FROM reviewable_events ORDER BY changed_at DESC LIMIT 5;

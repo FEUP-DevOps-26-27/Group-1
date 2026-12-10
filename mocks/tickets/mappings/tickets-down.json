@@ -1,0 +1,10 @@
+{
+  "name": "User ...0503: Tickets drops the connection (POST /reviews answers 503 TICKETS_UNAVAILABLE)",
+  "priority": 1,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/tickets",
+    "queryParameters": { "userId": { "equalTo": "00000000-0000-0000-0000-000000000503" } }
+  },
+  "response": { "fault": "CONNECTION_RESET_BY_PEER" }
+}

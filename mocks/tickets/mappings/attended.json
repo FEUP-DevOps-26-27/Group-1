@@ -1,0 +1,19 @@
+{
+  "name": "Any other user attended: one ticket validated at the door",
+  "priority": 10,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/tickets",
+    "queryParameters": {
+      "eventId": { "matches": ".+" },
+      "userId": { "matches": ".+" },
+      "status": { "equalTo": "VALIDATED" }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "body": "[{\"ticketId\": \"{{randomValue type='UUID'}}\", \"eventId\": \"{{request.query.eventId}}\", \"userId\": \"{{request.query.userId}}\", \"status\": \"VALIDATED\", \"validatedAt\": \"{{now}}\"}]",
+    "transformers": ["response-template"]
+  }
+}
