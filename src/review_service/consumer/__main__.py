@@ -28,7 +28,7 @@ async def consume(broker_url: str) -> None:
     log.info("Connecting to RabbitMQ at %s:%s", url.hostname, url.port)  # no credentials in logs
     handle = partial(handler.handle, sessionmaker=SessionLocal)
     # WP4: a message that fails is stored and acked; this task retries it with backoff, and after
-    # 5 attempts it ends in the dead-letter queue (see dlq.py).
+    # RETRY_MAX_ATTEMPTS attempts (default 5) it ends in the dead-letter queue (see dlq.py).
     retries = asyncio.create_task(dlq.run_retry_loop(SessionLocal, handle))
     try:
         await rabbitmq.run(

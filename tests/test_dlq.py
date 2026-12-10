@@ -36,7 +36,9 @@ from review_service.models import (
     ReviewableEvent,
 )
 
-T0 = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+# In the future, so a consumer running on the same database (`make dev`) never finds these rows
+# due and retries them behind the test's back. The tests pass their own clock (`now=`).
+T0 = datetime(2100, 1, 1, 12, 0, tzinfo=UTC)
 POLICY = dlq.RetryPolicy()  # explicit: the tests must not depend on RETRY_* in the local .env
 
 
@@ -158,6 +160,13 @@ class Handle:
 
 def config(**retry: Any) -> Settings:
     return Settings(database_url="postgresql://x", database_url_unpooled="postgresql://y", **retry)
+
+
+@pytest.fixture(autouse=True)
+def no_retry_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settings tests are about the defaults, whatever RETRY_* the developer has set."""
+    for name in ("RETRY_MAX_ATTEMPTS", "RETRY_BASE_DELAY_S", "RETRY_POLL_S"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_the_defaults_are_the_ones_in_the_report() -> None:
@@ -358,13 +367,58 @@ def test_failed_retry_counts_an_attempt(harness: Harness) -> None:
     handle = Handle()
     handle.error = ValueError("still broken")
 
+    before = datetime.now(UTC)
     harness.retry_due(handle, now=later)
 
     retry = harness.retry(message_id)
     assert retry is not None
     assert retry.attempts == 2
     assert retry.last_error == "ValueError: still broken"
-    assert retry.last_failed_at == later
+    # Stamped when it failed, not with the `now` the batch started at (a slow handler would
+    # otherwise make the next retry come too early).
+    assert before <= retry.last_failed_at <= datetime.now(UTC)
+
+
+def test_one_message_whose_bookkeeping_fails_does_not_stop_the_others(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken_id, broken = harness.new_message()
+    fine_id, fine = harness.new_message()
+    for message_id, payload in ((broken_id, broken), (fine_id, fine)):
+        harness.fail(message_id, payload, "boom", T0)
+    real = dlq._retry_one
+
+    async def flaky(sessions: Any, handle: Any, message_id: UUID, *rest: Any) -> None:
+        if message_id == broken_id:
+            raise ConnectionError("the database went away")
+        await real(sessions, handle, message_id, *rest)
+
+    monkeypatch.setattr(dlq, "_retry_one", flaky)
+    handle = Handle()
+
+    attempted = harness.retry_due(handle, now=T0 + timedelta(minutes=1))
+
+    assert attempted == 2
+    assert [m["messageId"] for m in handle.messages] == [str(fine_id)]
+    assert harness.retry(fine_id) is None  # it succeeded and was removed
+    assert harness.retry(broken_id) is not None  # still there for the next poll
+
+
+def test_a_poll_takes_at_most_one_batch_oldest_first(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dlq, "BATCH_SIZE", 1)
+    older_id, older = harness.new_message()
+    newer_id, newer = harness.new_message()
+    harness.fail(older_id, older, "boom", T0)
+    harness.fail(newer_id, newer, "boom", T0 + timedelta(seconds=5))
+    handle = Handle()
+
+    attempted = harness.retry_due(handle, now=T0 + timedelta(minutes=1))
+
+    assert attempted == 1
+    assert [m["messageId"] for m in handle.messages] == [str(older_id)]
+    assert harness.retry(newer_id) is not None  # waits for the next poll
 
 
 def test_a_message_the_handler_ignores_counts_as_a_failure(harness: Harness) -> None:

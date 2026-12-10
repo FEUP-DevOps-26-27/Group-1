@@ -16,7 +16,7 @@ from review_service.auth import CurrentUser, Identity
 from review_service.consumer import handler
 from review_service.db import SessionDep, SessionLocal
 from review_service.errors import ApiError
-from review_service.models import DeadLetterReason
+from review_service.models import DeadLetterReason, DeadLetterResolution
 from review_service.schemas import CamelModel, Role, problems
 
 
@@ -32,6 +32,7 @@ def get_handle() -> dlq.Handle:
 
 
 HandleDep = Annotated[dlq.Handle, Depends(get_handle)]
+Admin = Annotated[Identity, Depends(require_admin)]  # the caller, once known to be an ADMIN
 
 router = APIRouter(
     prefix="/api/v1/admin/dead-letters",
@@ -41,6 +42,7 @@ router = APIRouter(
 
 DeadLetterId = Annotated[UUID, Path(alias="dlqId")]
 AUTH_ERRORS = ("VALIDATION_ERROR", "UNAUTHENTICATED", "FORBIDDEN")
+MAX_LIMIT = 500
 
 
 class DeadLetter(CamelModel):
@@ -53,6 +55,8 @@ class DeadLetter(CamelModel):
     attempts: int
     dead_at: datetime
     resolved_at: datetime | None
+    resolution: DeadLetterResolution | None  # REPLAYED or DISCARDED, once resolved
+    resolved_by: UUID | None  # the admin who did it
 
 
 @router.get("", responses=problems(*AUTH_ERRORS))
@@ -62,9 +66,13 @@ async def list_dead_letters(
         dlq.Show,
         Query(alias="status", description="`OPEN` (default), `RESOLVED` or `ALL`"),
     ] = dlq.Show.OPEN,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT, description="Page size")] = 100,
+    offset: Annotated[int, Query(ge=0, description="Messages to skip")] = 0,
 ) -> list[DeadLetter]:
-    """Messages we gave up on, newest first. By default only those nobody has handled yet."""
-    return [DeadLetter.model_validate(e) for e in await dlq.list_dead_letters(session, show)]
+    """Messages we gave up on, newest first, one page at a time. By default only those nobody
+    has handled yet."""
+    entries = await dlq.list_dead_letters(session, show, limit=limit, offset=offset)
+    return [DeadLetter.model_validate(e) for e in entries]
 
 
 @router.post(
@@ -72,14 +80,14 @@ async def list_dead_letters(
     responses=problems(*AUTH_ERRORS, "DEAD_LETTER_NOT_FOUND", "ALREADY_RESOLVED", "REPLAY_FAILED"),
 )
 async def replay_dead_letter(
-    dlq_id: DeadLetterId, session: SessionDep, handle: HandleDep
+    dlq_id: DeadLetterId, session: SessionDep, handle: HandleDep, admin: Admin
 ) -> DeadLetter:
     """Process the message again, now. On success it is marked resolved.
 
     If it fails again it stays open, with one more attempt and the new error, and the response is
     `502 REPLAY_FAILED`.
     """
-    entry, error = await dlq.replay(session, dlq_id, handle)
+    entry, error = await dlq.replay(session, dlq_id, handle, by=admin.user_id)
     await session.commit()  # also keeps the failed attempt on the row
     if error is not None:
         raise ApiError("REPLAY_FAILED", error)
@@ -90,8 +98,10 @@ async def replay_dead_letter(
     "/{dlqId}/discard",
     responses=problems(*AUTH_ERRORS, "DEAD_LETTER_NOT_FOUND", "ALREADY_RESOLVED"),
 )
-async def discard_dead_letter(dlq_id: DeadLetterId, session: SessionDep) -> DeadLetter:
+async def discard_dead_letter(
+    dlq_id: DeadLetterId, session: SessionDep, admin: Admin
+) -> DeadLetter:
     """Give up on the message for good. It stays in the list as resolved, as an audit trail."""
-    entry = await dlq.discard(session, dlq_id)
+    entry = await dlq.discard(session, dlq_id, by=admin.user_id)
     await session.commit()
     return DeadLetter.model_validate(entry)

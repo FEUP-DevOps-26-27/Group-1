@@ -79,9 +79,9 @@ When the consumer fails to handle a message (the database is down, say), `dlq.ca
 The timing comes from three optional variables (see `.env.example`): `RETRY_MAX_ATTEMPTS` (default 5), `RETRY_BASE_DELAY_S` (30, doubled after each failure) and `RETRY_POLL_S` (10). To watch a message go through all five attempts into the dead-letter queue in about 30 seconds, start the consumer with a short delay and publish a message the handler always fails on (its completion date overflows when the 2 h invitation delay is added):
 
 ```sh
-make broker
-RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 make consume      # terminal 1
-make poison                                           # terminal 2
+make up                                                          # Postgres, RabbitMQ and the fake Tickets
+RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 make consume ENV=local       # terminal 1
+make poison ENV=local                                            # terminal 2
 ```
 
 Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
@@ -90,9 +90,9 @@ An ADMIN manages the dead letters under `/api/v1/admin/dead-letters`. The Gatewa
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/v1/admin/dead-letters?status=OPEN\|RESOLVED\|ALL` | Lists the messages we gave up on, newest first. Default `OPEN` |
-| `POST /api/v1/admin/dead-letters/{dlqId}/replay` | Runs the message through the handler now. If it works the message is resolved; if it fails again it stays open and the response is `502 REPLAY_FAILED` |
-| `POST /api/v1/admin/dead-letters/{dlqId}/discard` | Gives up on the message. The row stays, with `resolvedAt` set, as a record |
+| `GET /api/v1/admin/dead-letters?status=OPEN\|RESOLVED\|ALL&limit=&offset=` | Lists the messages we gave up on, newest first, 100 per page (`limit` up to 500). Default `OPEN` |
+| `POST /api/v1/admin/dead-letters/{dlqId}/replay` | Runs the message through the handler now. If it works the message is resolved (`resolution` `REPLAYED`); if it fails again it stays open and the response is `502 REPLAY_FAILED` |
+| `POST /api/v1/admin/dead-letters/{dlqId}/discard` | Gives up on the message. The row stays, with `resolvedAt`, `resolution` (`DISCARDED`) and `resolvedBy` (the admin's user id) set, as a record |
 
 With `make dev` running, from another terminal:
 

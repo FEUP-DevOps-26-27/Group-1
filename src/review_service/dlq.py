@@ -29,14 +29,19 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from review_service.config import Settings, settings
 from review_service.consumer.handler import Outcome as HandlerOutcome
 from review_service.consumer.messages import InvalidMessage, parse
 from review_service.errors import ApiError
-from review_service.models import DeadLetterMessage, DeadLetterReason, MessageRetry
+from review_service.models import (
+    DeadLetterMessage,
+    DeadLetterReason,
+    DeadLetterResolution,
+    MessageRetry,
+)
 
 log = logging.getLogger(__name__)
 
@@ -211,6 +216,15 @@ def is_due(retry: MessageRetry, policy: RetryPolicy, now: datetime) -> bool:
     return retry.last_failed_at + policy.delay(retry.attempts) <= now
 
 
+BATCH_SIZE = 100  # retries picked up per poll; the rest wait for the next one
+
+
+def _due_at(policy: RetryPolicy) -> ColumnElement[datetime]:
+    """SQL for `last_failed_at + policy.delay(attempts)`, the same as `is_due` computes."""
+    seconds = policy.base_delay.total_seconds() * func.power(2, MessageRetry.attempts - 1)
+    return MessageRetry.last_failed_at + literal_column("interval '1 second'") * seconds
+
+
 async def retry_due(
     sessions: Sessions,
     handle: Handle,
@@ -219,21 +233,30 @@ async def retry_due(
     now: datetime | None = None,
     only: Collection[UUID] | None = None,
 ) -> int:
-    """Run every retry whose backoff has elapsed. Returns how many were attempted.
+    """Run the retries whose backoff has elapsed, oldest failure first. Returns how many were
+    attempted (at most `BATCH_SIZE`).
 
     `only` restricts the run to those messages. The service never needs it; tests use it so they
     leave other people's rows in the shared dev database alone.
     """
     now = now or _now()
+    query = (
+        select(MessageRetry.message_id)  # only the id: the payload is read when retrying
+        .where(_due_at(policy) <= now)
+        .order_by(MessageRetry.last_failed_at)
+        .limit(BATCH_SIZE)
+    )
+    if only is not None:
+        query = query.where(MessageRetry.message_id.in_(only))
     async with sessions() as session:
-        rows = (await session.execute(select(MessageRetry))).scalars().all()
-        due = [
-            retry.message_id
-            for retry in rows
-            if (only is None or retry.message_id in only) and is_due(retry, policy, now)
-        ]
+        due = (await session.scalars(query)).all()
     for message_id in due:
-        await _retry_one(sessions, handle, message_id, policy, now)
+        try:
+            await _retry_one(sessions, handle, message_id, policy, now)
+        except Exception:
+            # Bookkeeping failed (the database, say). Log it and go on: the others may be fine,
+            # and this one is picked up again by the next poll.
+            log.exception("Could not retry message %s", message_id)
     return len(due)
 
 
@@ -266,8 +289,7 @@ async def _retry_one(
                 payload=payload,
                 error=_describe(exc),
                 policy=policy,
-                now=now,
-            )
+            )  # stamped with the time of the failure, not the start of the batch
         else:
             await session.delete(retry)
             log.info("Message %s succeeded on retry %d", message_id, retry.attempts + 1)
@@ -295,10 +317,15 @@ class Show(StrEnum):
 
 
 async def list_dead_letters(
-    session: AsyncSession, show: Show = Show.OPEN
+    session: AsyncSession, show: Show = Show.OPEN, *, limit: int = 100, offset: int = 0
 ) -> Sequence[DeadLetterMessage]:
-    """Newest first."""
-    query = select(DeadLetterMessage).order_by(DeadLetterMessage.dead_at.desc())
+    """Newest first, one page at a time."""
+    query = (
+        select(DeadLetterMessage)
+        .order_by(DeadLetterMessage.dead_at.desc(), DeadLetterMessage.dlq_id)
+        .limit(limit)
+        .offset(offset)
+    )
     if show is Show.OPEN:
         query = query.where(DeadLetterMessage.resolved_at.is_(None))
     elif show is Show.RESOLVED:
@@ -316,18 +343,31 @@ async def _open_dead_letter(session: AsyncSession, dlq_id: UUID) -> DeadLetterMe
     return entry
 
 
-async def discard(
-    session: AsyncSession, dlq_id: UUID, *, now: datetime | None = None
-) -> DeadLetterMessage:
-    """Give up on it for good. The row stays, with `resolved_at` set, as an audit trail."""
-    entry = await _open_dead_letter(session, dlq_id)
+def _resolve(
+    entry: DeadLetterMessage, how: DeadLetterResolution, by: UUID | None, now: datetime | None
+) -> None:
     entry.resolved_at = now or _now()
+    entry.resolution = how
+    entry.resolved_by = by
+
+
+async def discard(
+    session: AsyncSession, dlq_id: UUID, *, by: UUID | None = None, now: datetime | None = None
+) -> DeadLetterMessage:
+    """Give up on it for good. The row stays, as an audit trail: when, how and by whom."""
+    entry = await _open_dead_letter(session, dlq_id)
+    _resolve(entry, DeadLetterResolution.DISCARDED, by, now)
     await session.flush()
     return entry
 
 
 async def replay(
-    session: AsyncSession, dlq_id: UUID, handle: Handle, *, now: datetime | None = None
+    session: AsyncSession,
+    dlq_id: UUID,
+    handle: Handle,
+    *,
+    by: UUID | None = None,
+    now: datetime | None = None,
 ) -> tuple[DeadLetterMessage, str | None]:
     """Run the message through the handler again, now.
 
@@ -345,7 +385,7 @@ async def replay(
         error = _describe(exc)
 
     if error is None:
-        entry.resolved_at = now or _now()
+        _resolve(entry, DeadLetterResolution.REPLAYED, by, now)
     else:
         entry.attempts += 1
         entry.last_error = error

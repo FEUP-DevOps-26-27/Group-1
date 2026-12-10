@@ -18,6 +18,7 @@ from review_service.main import app
 from review_service.models import (
     DeadLetterMessage,
     DeadLetterReason,
+    DeadLetterResolution,
     EventStatus,
     ProcessedMessage,
     ReviewableEvent,
@@ -25,7 +26,8 @@ from review_service.models import (
 
 BASE = "/api/v1/admin/dead-letters"
 ENDPOINTS = [("GET", ""), ("POST", "/{}/replay"), ("POST", "/{}/discard")]
-ADMIN = user_headers(uuid4(), "ADMIN")
+ADMIN_ID = uuid4()
+ADMIN = user_headers(ADMIN_ID, "ADMIN")
 USER = user_headers(uuid4(), "USER")
 NOW = datetime.now(UTC)
 
@@ -202,11 +204,11 @@ def test_entry_has_the_documented_shape(client: TestClient, rows: Rows) -> None:
     assert entry["reason"] == "MAX_RETRIES"
     assert entry["lastError"] == "boom"
     assert entry["attempts"] == 5
-    assert entry["resolvedAt"] is None
+    assert entry["resolvedAt"] is entry["resolution"] is entry["resolvedBy"] is None
     assert isinstance(entry["payload"], str)
     assert set(entry) == {
         "dlqId", "messageId", "type", "payload", "reason", "lastError",
-        "attempts", "deadAt", "resolvedAt",
+        "attempts", "deadAt", "resolvedAt", "resolution", "resolvedBy",
     }  # fmt: skip
 
 
@@ -218,6 +220,30 @@ def test_status_filter(client: TestClient, rows: Rows) -> None:
     assert {UUID(e["dlqId"]) for e in listed(client, ids, status="OPEN")} == {open_}
     assert {UUID(e["dlqId"]) for e in listed(client, ids, status="RESOLVED")} == {done}
     assert {UUID(e["dlqId"]) for e in listed(client, ids, status="ALL")} == ids
+
+
+def test_the_list_is_paged(client: TestClient, rows: Rows) -> None:
+    ids = [rows.add(dead_at=NOW - timedelta(minutes=n))[0] for n in range(3)]  # newest first
+
+    def page(**params: str) -> list[UUID]:
+        resp = client.get(BASE, params={"status": "ALL", **params}, headers=ADMIN)
+        assert resp.status_code == 200, resp.text
+        return [UUID(e["dlqId"]) for e in resp.json()]
+
+    assert len(page(limit="1")) == 1
+    assert page(limit="2") == page()[:2]
+    # The other rows in the shared database come before or after ours, so look for ours by offset.
+    everything = page(limit="500")
+    start = everything.index(ids[0])
+    assert page(limit="2", offset=str(start)) == ids[:2]
+    assert page(limit="2", offset=str(start + 2))[:1] == ids[2:]
+
+
+@pytest.mark.parametrize("params", [{"limit": "0"}, {"limit": "501"}, {"offset": "-1"}])
+def test_a_bad_page_is_rejected(client: TestClient, params: dict[str, str]) -> None:
+    resp = client.get(BASE, params=params, headers=ADMIN)
+
+    assert resp.status_code in (400, 422)
 
 
 def test_unknown_status_is_rejected(client: TestClient) -> None:
@@ -239,7 +265,12 @@ def test_replay_runs_the_handler_and_resolves_the_message(
     assert resp.status_code == 200, resp.text
     assert resp.json()["resolvedAt"] is not None
     assert [m["messageId"] for m in handle.messages] == [str(message_id)]
-    assert rows.get(dlq_id).resolved_at is not None
+    row = rows.get(dlq_id)
+    assert row.resolved_at is not None
+    assert row.resolution is DeadLetterResolution.REPLAYED
+    assert row.resolved_by == ADMIN_ID  # who did it
+    assert resp.json()["resolution"] == "REPLAYED"
+    assert resp.json()["resolvedBy"] == str(ADMIN_ID)
 
 
 def test_replay_applies_the_message_with_the_real_handler(client: TestClient, rows: Rows) -> None:
@@ -317,7 +348,11 @@ def test_discard_resolves_without_running_the_handler(
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["resolvedAt"] is not None
-    assert rows.get(dlq_id).resolved_at is not None
+    row = rows.get(dlq_id)
+    assert row.resolved_at is not None
+    assert row.resolution is DeadLetterResolution.DISCARDED
+    assert row.resolved_by == ADMIN_ID
+    assert resp.json()["resolution"] == "DISCARDED"
     assert handle.messages == []
     assert listed(client, {dlq_id}) == []  # gone from the open list
     assert len(listed(client, {dlq_id}, status="RESOLVED")) == 1  # but kept, as an audit trail

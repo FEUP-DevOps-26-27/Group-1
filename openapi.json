@@ -1105,7 +1105,7 @@
           "admin"
         ],
         "summary": "List Dead Letters",
-        "description": "Messages we gave up on, newest first. By default only those nobody has handled yet.",
+        "description": "Messages we gave up on, newest first, one page at a time. By default only those nobody\nhas handled yet.",
         "operationId": "list_dead_letters_api_v1_admin_dead_letters_get",
         "parameters": [
           {
@@ -1118,6 +1118,33 @@
               "default": "OPEN"
             },
             "description": "`OPEN` (default), `RESOLVED` or `ALL`"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "Page size",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Page size"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Messages to skip",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Messages to skip"
           },
           {
             "name": "X-User-Id",
@@ -2009,6 +2036,28 @@
               }
             ],
             "title": "Resolvedat"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeadLetterResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolvedby"
           }
         },
         "type": "object",
@@ -2021,7 +2070,9 @@
           "lastError",
           "attempts",
           "deadAt",
-          "resolvedAt"
+          "resolvedAt",
+          "resolution",
+          "resolvedBy"
         ],
         "title": "DeadLetter"
       },
@@ -2032,6 +2083,14 @@
           "INVALID"
         ],
         "title": "DeadLetterReason"
+      },
+      "DeadLetterResolution": {
+        "type": "string",
+        "enum": [
+          "REPLAYED",
+          "DISCARDED"
+        ],
+        "title": "DeadLetterResolution"
       },
       "EventRating": {
         "properties": {
