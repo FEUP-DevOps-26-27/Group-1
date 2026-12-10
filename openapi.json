@@ -12,25 +12,39 @@
           "reviews"
         ],
         "summary": "Create Review",
-        "description": "Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).",
+        "description": "Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).\n\nChecks run in the order of report \u00a75.2.3. The body is validated first (by FastAPI), and\nTickets is only called once every check that uses our own DB has passed.",
         "operationId": "create_review_api_v1_reviews_post",
         "parameters": [
           {
             "name": "X-User-Id",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "X-User-Id"
             }
           },
           {
-            "name": "X-User-Role",
+            "name": "X-User-Roles",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Role"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Roles"
             }
           }
         ],
@@ -553,19 +567,33 @@
           {
             "name": "X-User-Id",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "X-User-Id"
             }
           },
           {
-            "name": "X-User-Role",
+            "name": "X-User-Roles",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Role"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Roles"
             }
           }
         ],
@@ -787,19 +815,33 @@
           {
             "name": "X-User-Id",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "X-User-Id"
             }
           },
           {
-            "name": "X-User-Role",
+            "name": "X-User-Roles",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Role"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Roles"
             }
           }
         ],
@@ -1336,14 +1378,6 @@
         },
         "type": "object",
         "title": "ReviewUpdate"
-      },
-      "Role": {
-        "type": "string",
-        "enum": [
-          "USER",
-          "ADMIN"
-        ],
-        "title": "Role"
       },
       "Target": {
         "type": "string",
