@@ -22,12 +22,13 @@ class TicketsUnavailable(Exception):
 class TicketsClient:
     def __init__(
         self,
-        base_url: str,
+        base_url: str | None,
         timeout: float = 2.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        self._configured = bool(base_url)  # TICKETS_URL unset: every check is "unavailable"
         self._http = httpx.AsyncClient(
-            base_url=base_url,
+            base_url=base_url or "",
             timeout=timeout,
             transport=transport,
             headers={"X-Service-Name": "reviews"},
@@ -35,6 +36,8 @@ class TicketsClient:
 
     async def has_attended(self, event_id: UUID, user_id: UUID) -> bool:
         """True if the user has a ticket validated at the door for the event."""
+        if not self._configured:
+            raise TicketsUnavailable("TICKETS_URL is not set")
         try:
             response = await self._http.get(
                 "/api/v1/tickets",
@@ -65,6 +68,10 @@ class TicketsClient:
 @lru_cache
 def get_tickets_client() -> TicketsClient:
     """FastAPI dependency, built once from the settings. Tests override it with a fake."""
+    if not settings.tickets_url:
+        logger.error(
+            "TICKETS_URL is not set: attendance can't be checked, so POST /reviews answers 503"
+        )
     return TicketsClient(settings.tickets_url, settings.tickets_timeout_s)
 
 

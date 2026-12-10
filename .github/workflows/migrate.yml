@@ -1,0 +1,42 @@
+# Applies new Alembic migrations to the Neon databases whenever main changes (a PR is merged).
+# Re-running is safe: `alembic upgrade head` does nothing when a database is already up to date.
+#
+# Secrets DATABASE_URL and DATABASE_URL_UNPOOLED: the repository's are the dev database's (the
+# tests use them too), and the `production` environment overrides them with production's. See the
+# README.
+name: Migrate databases
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # run it again by hand from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    name: Migrate ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [production, dev]
+    environment: ${{ matrix.environment }}
+    # dev is often ahead of main, because we migrate it from feature branches; alembic then can't
+    # find dev's revision in main and stops. That's expected, so it doesn't fail the run.
+    continue-on-error: ${{ matrix.environment == 'dev' }}
+    # Two merges close together migrate one after the other, never at the same time.
+    concurrency:
+      group: migrate-${{ matrix.environment }}
+      cancel-in-progress: false
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }} # migrations use this one
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Apply migrations
+        run: uv run --frozen --no-dev alembic upgrade head
+      - name: Show the database's revision
+        run: uv run --frozen --no-dev alembic current
