@@ -231,9 +231,12 @@ async def retry_due(
 async def _retry_one(
     sessions: Sessions, handle: Handle, message_id: UUID, policy: RetryPolicy, now: datetime
 ) -> None:
-    """One message. The handler commits its own work, then we delete the retry (or count the
-    failure). If we crash in between, the next run finds the message already processed, which the
-    handler reports as a duplicate, and deletes the retry then."""
+    """Retry one message. The handler commits its own work; then we delete the retry, or count
+    the failure.
+
+    If we crash between the two, the next run gives the handler the same message. It reports a
+    duplicate, and we delete the retry then.
+    """
     async with sessions.begin() as session:
         # SKIP LOCKED: if another instance is already retrying this message, leave it to them.
         retry = await session.scalar(

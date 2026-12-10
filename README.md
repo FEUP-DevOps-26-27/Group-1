@@ -74,19 +74,26 @@ gh secret set -f .env.prod --env production  # production environment: prod
 
 ## Retries and dead-letter queue (WP4)
 
-A message the consumer fails to handle (say the database is down) is no longer redelivered forever. `dlq.capture_failure` stores it in `message_retries` and the consumer acks it. A retry loop, running inside the consumer process, runs it again through the same handler with exponential backoff: after the 1st, 2nd, 3rd and 4th failed attempt it waits 30 s, 1 min, 2 min and 4 min. After the 5th failed attempt the message moves to `dead_letter_messages` (reason `MAX_RETRIES`). If the failure cannot be stored either (the database is still down), the message goes back to the broker as before. The logic is in `src/review_service/dlq.py`; the hook is `on_failure` in `consumer/rabbitmq.py`.
+When the consumer fails to handle a message (the database is down, say), `dlq.capture_failure` stores it in `message_retries` and the consumer acks it. A retry loop in the consumer process then runs it again through the same handler, waiting 30 s after the 1st failed attempt, then 1 min, 2 min and 4 min. After the 5th failed attempt the message moves to `dead_letter_messages` with reason `MAX_RETRIES`. If the failure cannot be stored either, because the database is still down, the consumer hands the message back to the broker. The logic is in `src/review_service/dlq.py`, and the consumer calls it through `on_failure` in `consumer/rabbitmq.py`.
 
-Handling is idempotent (`processed_messages`), so a retry or a replay of a message that was in fact applied is skipped as a `DUPLICATE`.
+Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
 
-An ADMIN (header `X-User-Roles: ADMIN`) manages the dead letters through `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call it directly on the service:
+An ADMIN manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call the service directly, sending `X-User-Id` and `X-User-Roles: ADMIN`:
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/v1/admin/dead-letters?status=OPEN\|RESOLVED\|ALL` | List the messages we gave up on, newest first (default `OPEN`) |
-| `POST /api/v1/admin/dead-letters/{dlqId}/replay` | Run the message through the handler now. On success it is resolved; if it fails again it stays open (`502 REPLAY_FAILED`) |
-| `POST /api/v1/admin/dead-letters/{dlqId}/discard` | Give up on it for good. The row stays, with `resolvedAt` set, as an audit trail |
+| `GET /api/v1/admin/dead-letters?status=OPEN\|RESOLVED\|ALL` | Lists the messages we gave up on, newest first. Default `OPEN` |
+| `POST /api/v1/admin/dead-letters/{dlqId}/replay` | Runs the message through the handler now. If it works the message is resolved; if it fails again it stays open and the response is `502 REPLAY_FAILED` |
+| `POST /api/v1/admin/dead-letters/{dlqId}/discard` | Gives up on the message. The row stays, with `resolvedAt` set, as a record |
 
-Try it with the local broker (see above), making the handler fail, e.g. by stopping the database connection, and watch the rows with `make psql`:
+With `make dev` running, from another terminal:
+
+```sh
+curl -H "X-User-Id: $(uuidgen)" -H "X-User-Roles: ADMIN" \
+  "http://127.0.0.1:8000/api/v1/admin/dead-letters?status=ALL"
+```
+
+A user without the ADMIN role gets `403 FORBIDDEN`. To see the retries and dead letters themselves, run `make psql`:
 
 ```sql
 SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
