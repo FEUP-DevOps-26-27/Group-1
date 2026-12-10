@@ -799,7 +799,7 @@
           "reviews"
         ],
         "summary": "Delete Review",
-        "description": "Delete a review. Author or ADMIN (moderation).",
+        "description": "Delete a review. Author or ADMIN (moderation, FR8).",
         "operationId": "delete_review_api_v1_reviews__reviewId__delete",
         "parameters": [
           {

@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -12,9 +13,10 @@ from review_service.clients.tickets import TicketsClient, TicketsUnavailable, ge
 from review_service.db import SessionDep
 from review_service.errors import ApiError
 from review_service.models import EventStatus, Target
-from review_service.schemas import Review, ReviewCreate, ReviewUpdate, problems
+from review_service.schemas import Review, ReviewCreate, ReviewUpdate, Role, problems
 
 router = APIRouter(prefix="/api/v1/reviews", tags=["reviews"])
+logger = logging.getLogger(__name__)
 
 ReviewId = Annotated[UUID, Path(alias="reviewId")]
 TicketsDep = Annotated[TicketsClient, Depends(get_tickets_client)]
@@ -158,6 +160,22 @@ async def update_review(
     status_code=status.HTTP_204_NO_CONTENT,
     responses=problems("UNAUTHENTICATED", "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
 )
-async def delete_review(review_id: ReviewId, user: CurrentUser) -> None:
-    """Delete a review. Author or ADMIN (moderation)."""
-    raise NotImplementedError
+async def delete_review(review_id: ReviewId, user: CurrentUser, session: SessionDep) -> None:
+    """Delete a review. Author or ADMIN (moderation, FR8)."""
+    review = await session.get(models.Review, review_id)
+    if review is None:
+        raise ApiError("REVIEW_NOT_FOUND", f"Review {review_id} does not exist")
+    is_author = review.user_id == user.user_id
+    if not (is_author or user.role == Role.ADMIN):
+        raise ApiError("NOT_AUTHOR", "Only the author or an admin can delete this review")
+
+    await session.delete(review)
+    await session.commit()
+    if not is_author:
+        logger.info(
+            "Admin %s deleted review %s (author %s) on event %s",
+            user.user_id,
+            review_id,
+            review.user_id,
+            review.event_id,
+        )
