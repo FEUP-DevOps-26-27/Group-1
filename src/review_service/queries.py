@@ -10,7 +10,7 @@ Notifications (G4) are down (NFR1).
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, func, select
@@ -23,6 +23,15 @@ STARS = range(1, 6)
 
 # Postgres rounds numerics half away from zero: 4.25 -> 4.3.
 _average = func.round(func.avg(Review.rating), 1)
+
+
+class RatingFields(TypedDict):
+    """What an Event's and a Venue's rating have in common (`schemas.Rating`)."""
+
+    average: float | None
+    count: int
+    distribution: dict[str, int]
+    stamped_at: datetime
 
 
 async def get_review(session: AsyncSession, review_id: UUID) -> Review | None:
@@ -47,14 +56,14 @@ async def list_reviews(session: AsyncSession, filters: ReviewFilters) -> Sequenc
 
 async def event_rating(session: AsyncSession, event_id: UUID) -> EventRating:
     """Aggregate of the reviews of an Event (target EVENT)."""
-    stats = await _rating(session, Review.target == Target.EVENT, Review.event_id == event_id)
-    return EventRating(event_id=event_id, **stats)
+    rating = await _rating(session, Review.target == Target.EVENT, Review.event_id == event_id)
+    return EventRating(event_id=event_id, **rating)
 
 
 async def venue_rating(session: AsyncSession, venue_id: UUID) -> VenueRating:
     """Aggregate of the reviews of a Venue (target VENUE), across every Event held there."""
-    stats = await _rating(session, Review.target == Target.VENUE, Review.venue_id == venue_id)
-    return VenueRating(venue_id=venue_id, **stats)
+    rating = await _rating(session, Review.target == Target.VENUE, Review.venue_id == venue_id)
+    return VenueRating(venue_id=venue_id, **rating)
 
 
 async def venue_ratings(session: AsyncSession) -> list[VenueRatingSummary]:
@@ -74,7 +83,7 @@ async def venue_ratings(session: AsyncSession) -> list[VenueRatingSummary]:
     ]
 
 
-async def _rating(session: AsyncSession, *conditions: ColumnElement[bool]) -> dict[str, Any]:
+async def _rating(session: AsyncSession, *conditions: ColumnElement[bool]) -> RatingFields:
     """Count, average and per-star distribution of the matching reviews, in one query."""
     query = select(
         func.count(),
@@ -82,12 +91,12 @@ async def _rating(session: AsyncSession, *conditions: ColumnElement[bool]) -> di
         *(func.count().filter(Review.rating == stars) for stars in STARS),
     ).where(*conditions)
     count, average, *per_star = (await session.execute(query)).one()
-    return {
-        "count": count,
-        "average": _to_float(average),
-        "distribution": {str(stars): n for stars, n in zip(STARS, per_star, strict=True)},
-        "stamped_at": _now(),
-    }
+    return RatingFields(
+        average=_to_float(average),
+        count=count,
+        distribution={str(stars): n for stars, n in zip(STARS, per_star, strict=True)},
+        stamped_at=_now(),
+    )
 
 
 def _to_float(average: Decimal | None) -> float | None:

@@ -45,6 +45,7 @@ def seed() -> tuple[str, str, str]:
                 target=Target.VENUE,
                 venue_id=venue_id,
                 rating=5,
+                content="Great sound, and easy to get to by metro.",
                 created_at=now,
             )
         )
@@ -81,7 +82,12 @@ def main() -> None:
 
     event_id, venue_id, review_id = seed()
     user = {"X-User-Id": str(uuid4()), "X-User-Roles": "USER"}
-    new_review = {"eventId": event_id, "target": "EVENT", "rating": 4}
+    new_review = {
+        "eventId": event_id,
+        "target": "EVENT",
+        "rating": 4,
+        "content": "A great night, though the opening act started half an hour late.",
+    }
 
     with httpx.Client(base_url=API, timeout=10) as client:
         try:

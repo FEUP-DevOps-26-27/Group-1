@@ -3,7 +3,6 @@
 `make openapi` exports the document to `openapi.json`, and a test keeps the two in sync.
 """
 
-import json
 from collections.abc import Callable
 from typing import Any
 
@@ -31,6 +30,9 @@ SWAGGER_UI = {"displayRequestDuration": True, "tryItOutEnabled": True}
 
 # FastAPI documents a 422 on every operation with input, but invalid input is a 400 problem here.
 _FASTAPI_VALIDATION_SCHEMAS = ("HTTPValidationError", "ValidationError")
+_FASTAPI_422_CONTENT = {
+    "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+}
 
 
 def use_problem_responses(app: FastAPI) -> None:
@@ -54,4 +56,4 @@ def use_problem_responses(app: FastAPI) -> None:
 
 def _is_fastapi_validation_error(response: dict[str, Any] | None) -> bool:
     """FastAPI's default 422, as opposed to one of ours such as EVENT_NOT_ENDED."""
-    return response is not None and "HTTPValidationError" in json.dumps(response)
+    return response is not None and response.get("content") == _FASTAPI_422_CONTENT
