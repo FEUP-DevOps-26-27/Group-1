@@ -1,8 +1,11 @@
-"""API contract (report §5.2): camelCase JSON, RFC 7807 errors."""
+"""API contract (report §5.2): camelCase JSON. Errors are in `errors.py`.
+
+Field examples feed the Swagger UI at `/docs`.
+"""
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,12 +23,20 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
-Stars = Annotated[int, Field(ge=1, le=5, strict=True)]  # JSON "4" or true is not a rating
-Comment = Annotated[str, Field(max_length=2000)]
+ReviewId = Annotated[UUID, Field(examples=["9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"])]
+EventId = Annotated[UUID, Field(examples=["4d1e8f0b-2c3a-4b5d-8e9f-0a1b2c3d4e5f"])]
+VenueId = Annotated[UUID, Field(examples=["b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e"])]
+UserId = Annotated[UUID, Field(examples=["c3d2e1f0-9a8b-4c7d-8e6f-5a4b3c2d1e0f"])]
+Stars = Annotated[int, Field(strict=True, ge=1, le=5, examples=[4])]
+Comment = Annotated[str, Field(max_length=2000, examples=["Great acoustics, easy to get to."])]
+Average = Annotated[float, Field(description="One decimal place", examples=[4.3])]
+StampedAt = Annotated[
+    datetime, Field(description="When the rating was computed", examples=["2026-11-16T13:00:00Z"])
+]
 
 
 class ReviewCreate(CamelModel):
-    event_id: UUID
+    event_id: EventId
     target: Target
     rating: Stars
     content: Comment | None = None
@@ -40,38 +51,52 @@ class ReviewUpdate(CamelModel):
     content: Comment | None = Field(None, description="`null` removes the comment")
 
 
+class ReviewFilters(CamelModel):
+    """Query of `GET /reviews`. Every filter is optional; an unknown one is a 400."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: EventId | None = None
+    venue_id: VenueId | None = None
+    user_id: UserId | None = None
+    target: Target | None = None
+
+
 class Review(CamelModel):
-    review_id: UUID
-    event_id: UUID
+    review_id: ReviewId
+    event_id: EventId
     target: Target
-    venue_id: UUID | None
-    user_id: UUID
-    rating: int
-    content: str | None
+    venue_id: VenueId | None = Field(description="Set when target is VENUE, from event.ended")
+    user_id: UserId = Field(description="Author, taken from the authenticated identity")
+    rating: Stars
+    content: Comment | None
     created_at: datetime
-    updated_at: datetime | None
+    updated_at: datetime | None = Field(description="`null` if never edited")
 
 
 class Rating(CamelModel):
-    average: float | None = Field(description="One decimal place; null when count is 0")
-    count: int
-    distribution: dict[str, int] = Field(examples=[{"1": 2, "2": 3, "3": 5, "4": 18, "5": 29}])
-    stamped_at: datetime
+    average: Average | None = Field(description="One decimal place; `null` when count is 0")
+    count: int = Field(examples=[57])
+    distribution: dict[str, int] = Field(
+        description="Reviews per star, always with the keys 1 to 5",
+        examples=[{"1": 2, "2": 3, "3": 5, "4": 18, "5": 29}],
+    )
+    stamped_at: StampedAt
 
 
 class EventRating(Rating):
-    event_id: UUID
+    event_id: EventId
 
 
 class VenueRating(Rating):
-    venue_id: UUID
+    venue_id: VenueId
 
 
 class VenueRatingSummary(CamelModel):
-    venue_id: UUID
-    average: float
-    count: int
-    stamped_at: datetime
+    venue_id: VenueId
+    average: Average
+    count: int = Field(description="At least 1: venues without reviews are left out", examples=[57])
+    stamped_at: StampedAt
 
 
 class Health(BaseModel):
@@ -80,30 +105,9 @@ class Health(BaseModel):
 
 
 class Problem(BaseModel):
-    title: str
-    status: int
-    code: str
-    detail: str | None = None
+    """RFC 7807 problem details, with the report's `code` (§5.2.4)."""
 
-
-ERRORS = {
-    "VALIDATION_ERROR": 400,
-    "UNAUTHENTICATED": 401,
-    "NOT_ATTENDEE": 403,
-    "NOT_AUTHOR": 403,
-    "REVIEW_NOT_FOUND": 404,
-    "ALREADY_REVIEWED": 409,
-    "EVENT_NOT_ENDED": 422,
-    "EVENT_CANCELLED": 422,
-    "INTERNAL_ERROR": 500,
-    "TICKETS_UNAVAILABLE": 503,
-}
-_PROBLEM = {"application/problem+json": {"schema": Problem.model_json_schema()}}
-
-
-def problems(*codes: str) -> dict[int | str, dict[str, Any]]:
-    """OpenAPI `responses` documenting the given error codes, grouped by HTTP status."""
-    by_status: dict[int | str, list[str]] = {}
-    for code in codes:
-        by_status.setdefault(ERRORS[code], []).append(code)
-    return {s: {"description": " | ".join(c), "content": _PROBLEM} for s, c in by_status.items()}
+    title: str = Field(examples=["Review not found"])
+    status: int = Field(examples=[404])
+    code: str = Field(examples=["REVIEW_NOT_FOUND"])
+    detail: str | None = Field(None, examples=["No review with this id"])

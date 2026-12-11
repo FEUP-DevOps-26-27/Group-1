@@ -7,13 +7,13 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from review_service import models
+from review_service import models, queries
 from review_service.auth import CurrentUser
 from review_service.clients.tickets import TicketsClient, TicketsUnavailable, get_tickets_client
 from review_service.db import SessionDep
-from review_service.errors import ApiError
+from review_service.errors import ApiError, problems
 from review_service.models import EventStatus, Target
-from review_service.schemas import Review, ReviewCreate, ReviewUpdate, Role, problems
+from review_service.schemas import Review, ReviewCreate, ReviewFilters, ReviewUpdate, Role
 
 router = APIRouter(prefix="/api/v1/reviews", tags=["reviews"])
 logger = logging.getLogger(__name__)
@@ -106,21 +106,24 @@ def _already_reviewed() -> ApiError:
     return ApiError("ALREADY_REVIEWED", "The user already reviewed this Event (or its Venue)")
 
 
-@router.get("")
+@router.get("", responses=problems("VALIDATION_ERROR"))
 async def list_reviews(
-    event_id: Annotated[UUID | None, Query(alias="eventId")] = None,
-    venue_id: Annotated[UUID | None, Query(alias="venueId")] = None,
-    user_id: Annotated[UUID | None, Query(alias="userId")] = None,
-    target: Target | None = None,
+    filters: Annotated[ReviewFilters, Query()], session: SessionDep
 ) -> list[Review]:
-    """List reviews, newest first. Filters are optional and combinable."""
-    raise NotImplementedError
+    """List reviews, newest first. Filters are optional and combinable; none lists every review.
+
+    For example `userId` for a user's reviews, or `eventId` with `target=EVENT` for an Event's.
+    """
+    return await queries.list_reviews(session, filters)
 
 
 @router.get("/{reviewId}", responses=problems("VALIDATION_ERROR", "REVIEW_NOT_FOUND"))
-async def get_review(review_id: ReviewId) -> Review:
+async def get_review(review_id: ReviewId, session: SessionDep) -> Review:
     """Get one review."""
-    raise NotImplementedError
+    review = await queries.get_review(session, review_id)
+    if review is None:
+        raise ApiError("REVIEW_NOT_FOUND", f"Review {review_id} does not exist")
+    return review
 
 
 @router.patch(
@@ -158,7 +161,7 @@ async def update_review(
 @router.delete(
     "/{reviewId}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=problems("UNAUTHENTICATED", "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
+    responses=problems("VALIDATION_ERROR", "UNAUTHENTICATED", "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
 )
 async def delete_review(review_id: ReviewId, user: CurrentUser, session: SessionDep) -> None:
     """Delete a review. Author or ADMIN (moderation, FR8)."""

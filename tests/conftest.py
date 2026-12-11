@@ -70,8 +70,10 @@ class Seed:
         event_id: UUID,
         target: Target,
         venue_id: UUID | None = None,
+        *,
         rating: int = 3,
         content: str | None = None,
+        created_at: datetime | None = None,
     ) -> UUID:
         """An existing review, inserted directly."""
         self.event_ids.add(event_id)
@@ -86,7 +88,7 @@ class Seed:
                     venue_id=venue_id,
                     rating=rating,
                     content=content,
-                    created_at=datetime.now(UTC),
+                    created_at=created_at or datetime.now(UTC),
                 )
             )
             session.commit()

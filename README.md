@@ -71,3 +71,9 @@ gh secret set -f .env.dev                    # repository secrets: dev
 gh api -X PUT repos/FEUP-DevOps-26-27/Group-1/environments/production
 gh secret set -f .env.prod --env production  # production environment: prod
 ```
+
+## API docs
+
+With `make local` or `make dev` running, Swagger UI is at http://127.0.0.1:8000/docs (try requests from the browser) and ReDoc at http://127.0.0.1:8000/redoc.
+
+The OpenAPI document is committed as `openapi.json`. After changing the API, run `make openapi`: a test fails while the file is out of date.
