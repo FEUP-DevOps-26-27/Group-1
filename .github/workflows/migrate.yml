@@ -1,4 +1,5 @@
-# Applies new Alembic migrations to the Neon databases whenever main changes (a PR is merged).
+# Applies new Alembic migrations to the Neon databases. deploy.yml runs it after each merge into
+# main, once the tests pass and before the new code is deployed.
 # Re-running is safe: `alembic upgrade head` does nothing when a database is already up to date.
 #
 # Secrets DATABASE_URL and DATABASE_URL_UNPOOLED: the repository's are the dev database's (the
@@ -7,8 +8,7 @@
 name: Migrate databases
 
 on:
-  push:
-    branches: [main]
+  workflow_call: # from deploy.yml
   workflow_dispatch: # run it again by hand from the Actions tab
 
 permissions:

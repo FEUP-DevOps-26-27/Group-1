@@ -1,0 +1,50 @@
+# Every merge into main: run the tests, migrate the databases, then deploy that commit to Render.
+# Each step runs only if the one before passed, so a red build never reaches production, and
+# production's database is migrated before the new code starts.
+#
+# Secret RENDER_DEPLOY_HOOK_URL (in the `production` environment): the service's deploy hook, from
+# Render's Settings. Calling it with `ref` deploys exactly this commit, and turns off Render's own
+# auto-deploy. See the README.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # deploy main again by hand from the Actions tab
+
+permissions:
+  contents: read
+
+# Merges close together deploy one after the other, never at the same time.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+    secrets: inherit
+
+  migrate:
+    needs: test
+    uses: ./.github/workflows/migrate.yml
+    secrets: inherit
+
+  deploy:
+    name: Deploy to Render
+    needs: migrate
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://reviews-service-fhmv.onrender.com/health
+    steps:
+      - name: Call Render's deploy hook for this commit
+        env:
+          DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set (see the README)"
+            exit 1
+          fi
+          # Render answers right away and builds in the background: follow it in Render's Events.
+          curl --fail-with-body --silent --show-error -X POST "$DEPLOY_HOOK&ref=$GITHUB_SHA"
