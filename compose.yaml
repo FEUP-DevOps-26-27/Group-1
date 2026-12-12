@@ -1,4 +1,4 @@
-# Local services for `make local` and `make dev`. Production uses Neon, G4's broker and G3's Tickets.
+# Local services for `make local`. `make dev` and production use Neon, G4's broker and G3's Tickets.
 services:
   # Same version as G4's broker in production (RabbitMQ 3.13 on Amazon MQ).
   rabbitmq:

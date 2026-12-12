@@ -89,7 +89,7 @@ def main() -> int:
 
     url = settings.broker_url
     if not url:
-        sys.exit("BROKER_URL is not set. Run `make dev` or `make local`, then `make publish`.")
+        sys.exit("BROKER_URL is not set. Run `make local`, then `make publish ENV=local`.")
     host = urlsplit(url).hostname
     if host not in LOCAL_HOSTS and not args.force:
         sys.exit(
