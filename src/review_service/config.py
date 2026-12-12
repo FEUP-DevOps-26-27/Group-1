@@ -18,9 +18,11 @@ class Settings(BaseSettings):
     # G4's RabbitMQ, amqps://USER:PASSWORD@HOST:5671/ in production. Unset: the consumer logs an
     # error and doesn't start (the API is unaffected).
     broker_url: str | None = None
-    # G2's exchange (confirmed by G2): durable, topic, routing key = message type.
+    # G2's exchange (confirmed by G2): durable, topic, routing key = message type. G2 creates it;
+    # we only check it exists (G4's rule).
     broker_exchange: str = "events"
-    broker_queue: str = "reviews"  # our own durable queue
+    # Our own durable queue. G4 lets our user declare only queues named `g1.*`.
+    broker_queue: str = "g1.reviews"
     # The consumer runs inside the API process (main.py), because Render's free tier has no
     # background workers. The tests switch it off.
     consumer_enabled: bool = True

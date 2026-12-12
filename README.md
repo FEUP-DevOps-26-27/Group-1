@@ -21,7 +21,7 @@ Both start the API with reload, and the broker consumer runs inside it; Ctrl-C s
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
 | `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | local RabbitMQ and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's broker (`BROKER_URL` in `.env.dev`, our queue `reviews-dev`) and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's broker (`BROKER_URL` in `.env.dev`, our queue `g1.reviews-dev`) and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
 In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
@@ -37,7 +37,7 @@ curl -X POST localhost:8000/api/v1/reviews -H "X-User-Id: $(uuidgen)" -H "X-User
 
 The consumer runs inside the API process (`consumer/service.py`, started by `main.py`), because Render's free tier has no background workers. It consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
 
-In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and doesn't start, and the API runs anyway. If the consumer stops (the broker is unreachable, or refuses our queue), it starts again after 10 s while the API keeps serving. `make consume` runs one in its own process; `CONSUMER_ENABLED=false` keeps it out of the API. RabbitMQ drops messages that match no queue, so in production the consumer must have started once (declaring and binding our `reviews` queue) before G2 publishes anything.
+In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and doesn't start, and the API runs anyway. If the consumer stops (the broker is unreachable, or refuses our queue), it starts again after 10 s while the API keeps serving. `make consume` runs one in its own process; `CONSUMER_ENABLED=false` keeps it out of the API. G4's rules: our user is `g1-reviews`, our queues must start with `g1.`, and we don't declare other groups' exchanges, only check that they exist. So the consumer checks G2's `events` exchange (G2 creates it when it starts; until then the consumer logs an error and tries again every 10 s), declares our durable queue `g1.reviews` and binds it. RabbitMQ drops messages that match no queue, so in production the consumer must have bound `g1.reviews` before G2 publishes anything. Locally, `make up` (and so `make local`) creates the `events` exchange the way G2 does.
 
 With `make local` running, in a second terminal:
 
@@ -49,7 +49,7 @@ make publish ENV=local type=invalid                     # → IGNORED (logged)
 make publish ENV=local type=completed promoter=<userId> # choose the promoter's userId
 ```
 
-Every consumer on the `reviews` queue gets a share of the messages, so stop any other `make consume` first. Stop the API, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, guest/guest). `make publish` refuses to send to any broker other than localhost. To see the rows, `make psql ENV=local`:
+Every consumer on the `g1.reviews` queue gets a share of the messages, so stop any other `make consume` first. Stop the API, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, guest/guest). `make publish` refuses to send to any broker other than localhost. To see the rows, `make psql ENV=local`:
 
 ```sql
 SELECT * FROM reviewable_events ORDER BY changed_at DESC LIMIT 5;

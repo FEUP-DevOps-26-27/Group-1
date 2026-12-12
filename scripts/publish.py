@@ -7,9 +7,8 @@
     make publish type=invalid                        # malformed → IGNORED
     make poison                                      # always fails: retries, then dead letter
 
-It publishes like the cross-group broker rule asks of G2: it declares the same durable topic
-exchange, sends a persistent message with the type as routing key, and waits for the broker's
-confirmation.
+It publishes like G2 does: it declares G2's own durable topic exchange (`events`), sends a
+persistent message with the type as routing key, and waits for the broker's confirmation.
 """
 
 import argparse
