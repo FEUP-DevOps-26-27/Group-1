@@ -1,4 +1,5 @@
-# Runs the test suite on every pull request to main, and on main after a merge.
+# Runs the test suite on every pull request to main. On main, deploy.yml runs it after each merge,
+# before migrating and deploying.
 # Like `make test`, the tests use the Neon dev database: DATABASE_URL and DATABASE_URL_UNPOOLED
 # come from the repository secrets (the dev values, see the README).
 name: Tests
@@ -6,8 +7,7 @@ name: Tests
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_call: # from deploy.yml
   workflow_dispatch: # run it again by hand from the Actions tab
 
 permissions:

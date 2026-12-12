@@ -81,25 +81,37 @@ Production is one free Render web service: the API, with the broker consumer ins
 | `TICKETS_URL` | G3's Tickets |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
 
+- **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).
 - **Keep-alive.** Render spins a free service down after 15 minutes without requests, and waking it takes about a minute, longer than G4's Gateway waits. Render sets `RENDER_EXTERNAL_URL`, and with it the API requests its own `/health` every 10 minutes (`keepalive.py`), so it never goes idle.
 - **Docs.** `/docs`, `/redoc` and `/openapi.json` ask for `DOCS_USERNAME` / `DOCS_PASSWORD` when `DOCS_PASSWORD` is set (HTTP Basic: the browser shows a login prompt). Locally they are open.
 
-## Migrations on merge
+## Deploy on merge
 
-`.github/workflows/migrate.yml` runs `alembic upgrade head` on the `production` and `dev` databases every time something is merged into `main` (and by hand from the Actions tab). Re-running is safe: a database that is already up to date is left alone. A failure on `dev` doesn't fail the run, because `dev` is often ahead of `main` (we migrate it from feature branches). Migrations reach production before the new code does, so keep them backwards compatible (add columns as nullable, drop things in a later PR).
+Every merge into `main` runs `.github/workflows/deploy.yml`, one step after the other, each only if the previous one passed:
+
+1. **Tests** (`test.yml`).
+2. **Migrations** (`migrate.yml`) on the `production` and `dev` databases.
+3. **Deploy:** it calls Render's deploy hook with the commit (`ref`), so Render deploys exactly that commit. Render answers at once and builds in the background, so follow the build in the service's Events on Render.
+
+A red build never reaches production, and production's database is migrated before the new code starts. To deploy `main` again, run the Deploy workflow by hand from the Actions tab. Render's own auto-deploy is off: calling the hook with a commit turns it off.
+
+## Migrations
+
+`.github/workflows/migrate.yml` runs `alembic upgrade head` on the `production` and `dev` databases, after the tests of every merge into `main` (and by hand from the Actions tab). Re-running is safe: a database that is already up to date is left alone. A failure on `dev` doesn't fail the run, because `dev` is often ahead of `main` (we migrate it from feature branches). Migrations reach production before the new code does, so keep them backwards compatible: the old code keeps running on the new schema until the deploy finishes (add columns as nullable, drop things in a later PR).
 
 ## Tests on pull requests
 
-`.github/workflows/test.yml` runs `pytest` on every pull request to `main` and again after each merge. Like `make test`, it uses the Neon dev database, so a PR that adds a migration needs it applied to dev first (`make migrate`).
+`.github/workflows/test.yml` runs `pytest` on every pull request to `main`, and again after each merge, as the first step of the Deploy workflow. Like `make test`, it uses the Neon dev database, so a PR that adds a migration needs it applied to dev first (`make migrate`).
 
 ## CI setup (once, needs admin on the repo)
 
-Both workflows read `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. The repository secrets hold the dev database's (used by the tests and the dev migration), and the `production` environment overrides them with production's.
+The tests and migrations read `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. The repository secrets hold the dev database's (used by the tests and the dev migration), and the `production` environment overrides them with production's. The deploy reads `RENDER_DEPLOY_HOOK_URL` from the `production` environment: the deploy hook in the service's Settings on Render.
 
 ```sh
 gh secret set -f .env.dev                    # repository secrets: dev
 gh api -X PUT repos/FEUP-DevOps-26-27/Group-1/environments/production
 gh secret set -f .env.prod --env production  # production environment: prod
+gh secret set RENDER_DEPLOY_HOOK_URL --env production   # paste the deploy hook when asked
 ```
 
 ## Retries and dead-letter queue (WP4)
