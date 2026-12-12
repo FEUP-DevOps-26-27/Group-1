@@ -1,11 +1,14 @@
 """RabbitMQ adapter (aio-pika): the only module that knows which broker we use.
 
-Follows the cross-group broker rule: each publisher owns a durable topic exchange named after
-itself, the routing key is the message type, and each consumer declares that exchange itself (same
-settings), declares its own durable queue, binds it by routing key, and acks after handling.
+Follows G4's broker rules (their integration doc): each group publishes only to its own exchange,
+and the routing key is the message type. A consumer doesn't declare other groups' exchanges, it
+only checks that they exist. It declares its own durable queues, named with its prefix (ours is
+`g1.`, user `g1-reviews`), binds them to any exchange, and acks after handling.
 
-RabbitMQ drops messages that match no queue, so the queue must be bound before G2 publishes.
-Once it exists it is durable: messages wait there while this worker is down.
+G2 creates its exchange, `events`, when it starts. Until then the check fails, and the consumer
+logs an error and tries again (service.py). RabbitMQ drops messages that match no queue, so our
+queue must be bound before G2 publishes. Once it exists it is durable: messages wait there while
+the consumer is down.
 """
 
 import asyncio
@@ -15,7 +18,7 @@ from typing import Protocol
 
 import aio_pika
 from aio_pika.abc import AbstractChannel, AbstractQueue
-from aio_pika.exceptions import ChannelPreconditionFailed
+from aio_pika.exceptions import ChannelNotFoundEntity, ChannelPreconditionFailed
 from aiormq.exceptions import ChannelAccessRefused
 
 from review_service.consumer.messages import ROUTING_KEYS
@@ -73,26 +76,29 @@ async def process_one(
 
 
 async def declare(channel: AbstractChannel, exchange_name: str, queue_name: str) -> AbstractQueue:
-    """Declare G2's exchange and our queue, and bind them. Safe to repeat."""
+    """Check that G2's exchange exists, declare our queue and bind it. Safe to repeat."""
     try:
-        exchange = await channel.declare_exchange(
-            exchange_name, aio_pika.ExchangeType.TOPIC, durable=True
+        exchange = await channel.get_exchange(exchange_name, ensure=True)  # never creates it
+    except ChannelNotFoundEntity:
+        log.error(
+            "G2's exchange %r doesn't exist yet: G2 creates it when it starts. Locally, `make up` "
+            "creates it.",
+            exchange_name,
         )
+        raise
+    try:
         queue = await channel.declare_queue(queue_name, durable=True)
     except ChannelPreconditionFailed:
         log.error(
-            "Exchange %r or queue %r already exists with different settings. The broker rule "
-            "says both are durable, the exchange of type topic, with no extra arguments.",
-            exchange_name,
+            "Queue %r already exists with different settings: it must be durable, with no extra "
+            "arguments.",
             queue_name,
         )
         raise
     except ChannelAccessRefused:
         log.error(
-            "Our broker user may not declare exchange %r or queue %r. The broker rule has each "
-            "consumer declare the publisher's exchange, so G4 must grant our user 'configure' on "
-            "both (and 'read' on the exchange, to bind).",
-            exchange_name,
+            "Our broker user may not declare queue %r. G4 lets each group declare only queues "
+            "named with its prefix: ours is `g1.` (BROKER_QUEUE).",
             queue_name,
         )
         raise

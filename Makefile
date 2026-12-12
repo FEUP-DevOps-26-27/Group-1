@@ -29,6 +29,8 @@ local: up ## Run the API (:8000, reload, consumer inside) with everything on thi
 
 up: ## Start the Docker services (Postgres, RabbitMQ, fake Tickets) and migrate the local Postgres
 	docker compose up -d --wait
+	@# G2 creates its `events` exchange when it starts; our consumer only checks that it exists.
+	docker compose exec -T rabbitmq rabbitmqadmin -q declare exchange name=events type=topic durable=true
 	$(MAKE) --no-print-directory migrate ENV=local
 
 down: ## Stop the Docker services (local data, queues and messages are discarded)
