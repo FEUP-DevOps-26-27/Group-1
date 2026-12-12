@@ -1,19 +1,23 @@
-"""Entry point of the consumer worker: `python -m review_service.consumer` (`make consume`)."""
+"""The consumer on its own: `python -m review_service.consumer` (`make consume`).
+
+The API already runs a consumer (CONSUMER_ENABLED, see service.py). Running this as well adds a
+second one, which shares the queue's messages with the first.
+"""
 
 import asyncio
 import logging
 import signal
 import sys
-from functools import partial
-from urllib.parse import urlsplit
+from contextlib import suppress
 
+from review_service import dlq
 from review_service.config import settings
+from review_service.consumer import service
 
 log = logging.getLogger("review_service.consumer")
 
 
 async def consume(broker_url: str) -> None:
-    from review_service.consumer import handler, rabbitmq
     from review_service.db import SessionLocal, engine
 
     # Stop cleanly on SIGTERM (Docker/Kubernetes), as asyncio.run already does on Ctrl-C. A
@@ -21,17 +25,13 @@ async def consume(broker_url: str) -> None:
     main = asyncio.current_task()
     assert main is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, main.cancel)
-
-    url = urlsplit(broker_url)
-    log.info("Connecting to RabbitMQ at %s:%s", url.hostname, url.port)  # no credentials in logs
+    retries = asyncio.create_task(dlq.run_retry_loop(SessionLocal, service.handle))  # WP4
     try:
-        await rabbitmq.run(
-            broker_url,
-            settings.broker_exchange,
-            settings.broker_queue,
-            partial(handler.handle, sessionmaker=SessionLocal),
-        )
+        await service.run(broker_url)
     finally:
+        retries.cancel()
+        with suppress(asyncio.CancelledError):
+            await retries
         await engine.dispose()
 
 
@@ -40,11 +40,7 @@ def main() -> int:
         level=logging.INFO, format="%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
     )
     if not settings.broker_url:
-        log.error(
-            "BROKER_URL is not set, so the broker consumer is disabled: EventCompleted and "
-            "EventCancelled are not being consumed, and RabbitMQ drops them if our queue was "
-            "never bound. Set BROKER_URL to G4's RabbitMQ."
-        )
+        log.error(service.BROKER_URL_MISSING)
         return 0
     try:
         asyncio.run(consume(settings.broker_url))

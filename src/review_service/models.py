@@ -38,7 +38,11 @@ class InvitationStatus(StrEnum):
 
 class DeadLetterReason(StrEnum):
     MAX_RETRIES = "MAX_RETRIES"
-    INVALID = "INVALID"
+
+
+class DeadLetterResolution(StrEnum):
+    REPLAYED = "REPLAYED"
+    DISCARDED = "DISCARDED"
 
 
 def varchar(enum: type[StrEnum], length: int) -> Enum:
@@ -141,3 +145,7 @@ class DeadLetterMessage(Base):
     attempts: Mapped[int] = mapped_column(SmallInteger)
     dead_at: Mapped[datetime]
     resolved_at: Mapped[datetime | None]  # set when replayed or discarded by hand
+    resolution: Mapped[DeadLetterResolution | None] = mapped_column(
+        varchar(DeadLetterResolution, 10)
+    )  # what was done, set together with resolved_at
+    resolved_by: Mapped[uuid.UUID | None]  # the admin who did it

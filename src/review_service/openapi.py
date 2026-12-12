@@ -23,6 +23,7 @@ the reads directly and name themselves in `X-Service-Name`, which grants nothing
 TAGS = [
     {"name": "reviews", "description": "Write, edit, delete and read reviews."},
     {"name": "ratings", "description": "Aggregate ratings, computed from the reviews."},
+    {"name": "admin", "description": "Dead-letter queue: list, replay or discard (ADMIN only)."},
     {"name": "ops", "description": "Probes for the orchestrator. Not exposed through the Gateway."},
 ]
 

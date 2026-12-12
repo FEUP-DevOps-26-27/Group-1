@@ -33,11 +33,15 @@ ERRORS: dict[str, ErrorType] = {
     "UNAUTHENTICATED": ErrorType(401, "Unauthenticated"),
     "NOT_ATTENDEE": ErrorType(403, "Not an attendee"),
     "NOT_AUTHOR": ErrorType(403, "Not the author"),
+    "FORBIDDEN": ErrorType(403, "Forbidden"),
     "REVIEW_NOT_FOUND": ErrorType(404, "Review not found"),
+    "DEAD_LETTER_NOT_FOUND": ErrorType(404, "Dead-letter message not found"),
     "ALREADY_REVIEWED": ErrorType(409, "Already reviewed"),
+    "ALREADY_RESOLVED": ErrorType(409, "Already resolved"),
     "EVENT_NOT_ENDED": ErrorType(422, "Event not ended"),
     "EVENT_CANCELLED": ErrorType(422, "Event cancelled"),
     "INTERNAL_ERROR": ErrorType(500, "Internal error"),
+    "REPLAY_FAILED": ErrorType(502, "Replay failed"),
     "TICKETS_UNAVAILABLE": ErrorType(503, "Tickets unavailable"),
 }
 
