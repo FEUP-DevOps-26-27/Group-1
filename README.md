@@ -7,12 +7,12 @@ FastAPI service for reviews and aggregate ratings of Events and Venues. Postgres
 Requires [uv](https://docs.astral.sh/uv/), Docker (e.g. `colima start`) and, for the Neon databases, the Neon CLI (`npm i -g neon`).
 
 ```sh
-make local    # everything on this machine: http://127.0.0.1:8000/docs
-make dev      # the same, on the Neon dev branch (first: `neon login` and `make setup`)
+make local    # everything on this machine, with fakes: http://127.0.0.1:8000/docs
+make dev      # on this machine, against Neon dev and the real services (first: `neon login`, `make setup`)
 make down     # stop the Docker services
 ```
 
-Both start the API (with reload) and the broker consumer in one terminal; Ctrl-C stops both. Run `make` to list every target.
+Both start the API with reload, and the broker consumer runs inside it; Ctrl-C stops both. Run `make` to list every target.
 
 ## Environments
 
@@ -20,9 +20,11 @@ Both start the API (with reload) and the broker consumer in one terminal; Ctrl-C
 
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
-| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | local RabbitMQ and a fake Tickets (Docker) | manual testing, no Neon needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the same local fakes, until G3/G4 give us their URLs | day to day, CI tests |
-| `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs where it's deployed: `make api/run/consume ENV=prod` refuse |
+| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | local RabbitMQ and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's broker (`BROKER_URL` in `.env.dev`, our queue `reviews-dev`) and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
+| `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
+
+In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
 
 The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). The API takes the user from the Gateway's headers, so send them yourself:
 
@@ -33,11 +35,11 @@ curl -X POST localhost:8000/api/v1/reviews -H "X-User-Id: $(uuidgen)" -H "X-User
 
 ## Broker consumer (WP3)
 
-The consumer (`make consume`, i.e. `python -m review_service.consumer`, started by `make local` and `make dev`) consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
+The consumer runs inside the API process (`consumer/service.py`, started by `main.py`), because Render's free tier has no background workers. It consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
 
-In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and exits. RabbitMQ drops messages that match no queue, so in production the consumer must have started once (declaring and binding our `reviews` queue) before G2 publishes anything.
+In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and doesn't start, and the API runs anyway. If the consumer stops (the broker is unreachable, or refuses our queue), it starts again after 10 s while the API keeps serving. `make consume` runs one in its own process; `CONSUMER_ENABLED=false` keeps it out of the API. RabbitMQ drops messages that match no queue, so in production the consumer must have started once (declaring and binding our `reviews` queue) before G2 publishes anything.
 
-With `make local` (or `make dev`) running, in a second terminal:
+With `make local` running, in a second terminal:
 
 ```sh
 make publish ENV=local type=completed                   # an Event ends → PROCESSED → ENDED
@@ -47,12 +49,26 @@ make publish ENV=local type=invalid                     # → IGNORED (logged)
 make publish ENV=local type=completed promoter=<userId> # choose the promoter's userId
 ```
 
-Every consumer on the `reviews` queue gets a share of the messages, so stop any other `make consume` first. Stop the consumer, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, guest/guest). `make publish` refuses to send to any broker other than localhost. To see the rows, `make psql ENV=local`:
+Every consumer on the `reviews` queue gets a share of the messages, so stop any other `make consume` first. Stop the API, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, guest/guest). `make publish` refuses to send to any broker other than localhost. To see the rows, `make psql ENV=local`:
 
 ```sql
 SELECT * FROM reviewable_events ORDER BY changed_at DESC LIMIT 5;
 SELECT * FROM processed_messages ORDER BY processed_at DESC LIMIT 5;
 ```
+
+## Production (Render)
+
+Production is one free Render web service: the API, with the broker consumer inside. It listens on Render's port (`fastapi run --port $PORT`). Set these in Render's environment variables:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Neon `production` (from `.env.prod`) |
+| `BROKER_URL` | G4's broker, `amqps://USER:PASSWORD@HOST:5671/` |
+| `TICKETS_URL` | G3's Tickets |
+| `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
+
+- **Keep-alive.** Render spins a free service down after 15 minutes without requests, and waking it takes about a minute, longer than G4's Gateway waits. Render sets `RENDER_EXTERNAL_URL`, and with it the API requests its own `/health` every 10 minutes (`keepalive.py`), so it never goes idle.
+- **Docs.** `/docs`, `/redoc` and `/openapi.json` ask for `DOCS_USERNAME` / `DOCS_PASSWORD` when `DOCS_PASSWORD` is set (HTTP Basic: the browser shows a login prompt). Locally they are open.
 
 ## Migrations on merge
 

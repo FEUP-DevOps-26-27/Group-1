@@ -1,8 +1,9 @@
 # ENV picks the configuration, config/$(ENV).env (committed, no secrets):
 #   local  everything on this machine: Postgres, RabbitMQ and a fake Tickets from compose.yaml
-#   dev    the Neon dev branch (the default); its credentials are in .env.dev, from `make setup`
+#   dev    on this machine, against the Neon dev branch and the other groups' real services (the
+#          default); the secrets are in .env.dev (`make setup` writes the Neon ones)
 #   prod   the Neon production branch, only for deliberate one-off commands like `make psql
-#          ENV=prod`. The app itself runs where it's deployed, never from here.
+#          ENV=prod`. The app itself runs on Render, never from here.
 ENV ?= dev
 BRANCH := $(if $(filter prod,$(ENV)),production,dev)
 RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-file .env.$(ENV))
@@ -20,12 +21,11 @@ setup: ## Install deps and pull both Neon branches' env files (needs `neon login
 	neon env pull -s postgres --branch production --file .env.prod
 	neon env pull -s postgres --branch dev --file .env.dev
 
-dev: ## Run the API (:8000, reload) and the consumer on the Neon dev branch
-	docker compose up -d --wait rabbitmq tickets
-	$(MAKE) --no-print-directory -j2 api consume ENV=dev
+dev: ## Run the API (:8000, reload, consumer inside) on Neon dev and the real services
+	$(MAKE) --no-print-directory api ENV=dev
 
-local: up ## Run the API (:8000, reload) and the consumer with everything on this machine
-	$(MAKE) --no-print-directory -j2 api consume ENV=local
+local: up ## Run the API (:8000, reload, consumer inside) with everything on this machine
+	$(MAKE) --no-print-directory api ENV=local
 
 up: ## Start the Docker services (Postgres, RabbitMQ, fake Tickets) and migrate the local Postgres
 	docker compose up -d --wait
@@ -34,13 +34,13 @@ up: ## Start the Docker services (Postgres, RabbitMQ, fake Tickets) and migrate 
 down: ## Stop the Docker services (local data, queues and messages are discarded)
 	docker compose down --volumes
 
-api: ## Run only the API with auto-reload on :8000
+api: ## Run the API with auto-reload on :8000 (the broker consumer runs inside it)
 	$(NOT_PROD)$(RUN) fastapi dev
 
-run: ## Run only the API in production mode
+run: ## Run the API in production mode (the broker consumer runs inside it)
 	$(NOT_PROD)$(RUN) fastapi run
 
-consume: ## Run only the broker consumer (G2's EventCompleted/EventCancelled -> reviewable_events)
+consume: ## Run a broker consumer in its own process (the API already runs one)
 	$(NOT_PROD)$(RUN) python -m review_service.consumer
 
 publish: ## Publish a sample G2 message: make publish type=completed|cancelled|invalid [event= place= promoter= msg=]

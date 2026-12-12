@@ -16,6 +16,12 @@ from review_service.config import settings, sqlalchemy_url
 from review_service.main import app
 from review_service.models import EventStatus, Review, ReviewableEvent, Target
 
+# TestClient runs the app's lifespan. Whatever the local env files say, the tests don't consume
+# real messages, don't send keep-alive requests and see the docs without a password.
+settings.consumer_enabled = False
+settings.render_external_url = None
+settings.docs_password = None
+
 
 @pytest.fixture(scope="module")
 def client() -> Iterator[TestClient]:
