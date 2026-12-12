@@ -38,13 +38,13 @@ async def _run(url: str) -> None:
         await ping_forever(url, client)
 
 
-def start() -> asyncio.Task[None] | None:
+def start() -> list[asyncio.Task[None]]:
     """Start the keep-alive requests as a task of the running event loop, on Render only."""
     if not settings.render_external_url:
-        return None
+        return []
     log.info(
         "Keep-alive: requesting %s/health every %.0f min",
         settings.render_external_url,
         INTERVAL / 60,
     )
-    return asyncio.create_task(_run(settings.render_external_url), name="keep-alive")
+    return [asyncio.create_task(_run(settings.render_external_url), name="keep-alive")]

@@ -87,3 +87,42 @@ gh secret set -f .env.dev                    # repository secrets: dev
 gh api -X PUT repos/FEUP-DevOps-26-27/Group-1/environments/production
 gh secret set -f .env.prod --env production  # production environment: prod
 ```
+
+## Retries and dead-letter queue (WP4)
+
+When the consumer fails to handle a message (the database is down, say), `dlq.capture_failure` stores it in `message_retries` and the consumer acks it. A retry loop next to the consumer, in the API process, then runs it again through the same handler, waiting 30 s after the 1st failed attempt, then 1 min, 2 min and 4 min. After the 5th failed attempt the message moves to `dead_letter_messages` with reason `MAX_RETRIES`. If the failure cannot be stored either, because the database is still down, the consumer hands the message back to the broker. The logic is in `src/review_service/dlq.py`, and the consumer calls it through `on_failure` in `consumer/rabbitmq.py`.
+
+The timing comes from three optional variables (see `.env.example`): `RETRY_MAX_ATTEMPTS` (default 5), `RETRY_BASE_DELAY_S` (30, doubled after each failure) and `RETRY_POLL_S` (10). To watch a message go through all five attempts into the dead-letter queue in about 30 seconds, start the consumer with a short delay and publish a message the handler always fails on (its completion date overflows when the 2 h invitation delay is added):
+
+```sh
+RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 make local     # terminal 1: the API, with the consumer and the retry loop
+make poison ENV=local                              # terminal 2
+```
+
+Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
+
+An ADMIN manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call the service directly, sending `X-User-Id` and `X-User-Roles: ADMIN`. Like every endpoint of this service, these trust the identity headers, because we assume (report §6) that the service is reachable only through the Gateway, which validates the token and sets them. Enforcing that (private network, no public port) is part of the deployment, not of this repository.
+
+A message that is not valid (broken JSON, a field of the wrong type) is not retried, because it would fail the same way every time. The consumer logs why (`IGNORED invalid message: ...`) and drops it, as report §5.1.1 says, so it never reaches the dead-letter queue. Only valid messages that kept failing end up there.
+
+The endpoints:
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/v1/admin/dead-letters?status=OPEN\|RESOLVED\|ALL&limit=&offset=` | Lists the messages we gave up on, newest first, 100 per page (`limit` up to 500). Default `OPEN` |
+| `POST /api/v1/admin/dead-letters/{dlqId}/replay` | Runs the message through the handler now. If it works the message is resolved (`resolution` `REPLAYED`); if it fails again it stays open and the response is `502 REPLAY_FAILED` |
+| `POST /api/v1/admin/dead-letters/{dlqId}/discard` | Gives up on the message. The row stays, with `resolvedAt`, `resolution` (`DISCARDED`) and `resolvedBy` (the admin's user id) set, as a record |
+
+With `make local` or `make dev` running, from another terminal:
+
+```sh
+curl -H "X-User-Id: $(uuidgen)" -H "X-User-Roles: ADMIN" \
+  "http://127.0.0.1:8000/api/v1/admin/dead-letters?status=ALL"
+```
+
+A user without the ADMIN role gets `403 FORBIDDEN`. To see the retries and dead letters themselves, run `make psql`:
+
+```sql
+SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
+SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messages ORDER BY dead_at DESC;
+```

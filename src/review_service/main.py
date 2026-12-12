@@ -22,8 +22,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
     )
-    # Background tasks of the API process: the broker consumer and, on Render, the keep-alive.
-    tasks = [task for task in (consumer.start(), keepalive.start()) if task is not None]
+    # Background tasks of the API process: the broker consumer with WP4's retry loop and, on
+    # Render, the keep-alive.
+    tasks = [*consumer.start(), *keepalive.start()]
     yield
     for task in tasks:
         task.cancel()  # a message being handled isn't acked, so the broker delivers it again

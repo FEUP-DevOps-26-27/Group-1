@@ -91,11 +91,15 @@ ERRORS = {
     "UNAUTHENTICATED": 401,
     "NOT_ATTENDEE": 403,
     "NOT_AUTHOR": 403,
+    "FORBIDDEN": 403,
     "REVIEW_NOT_FOUND": 404,
+    "DEAD_LETTER_NOT_FOUND": 404,
     "ALREADY_REVIEWED": 409,
+    "ALREADY_RESOLVED": 409,
     "EVENT_NOT_ENDED": 422,
     "EVENT_CANCELLED": 422,
     "INTERNAL_ERROR": 500,
+    "REPLAY_FAILED": 502,
     "TICKETS_UNAVAILABLE": 503,
 }
 _PROBLEM = {"application/problem+json": {"schema": Problem.model_json_schema()}}

@@ -3,6 +3,10 @@
 Render's free tier has no background workers, so in production the consumer is a task of the API
 process. If it stops, because the broker is unreachable or refuses our declarations, it starts
 again after a delay, and the API keeps serving requests meanwhile.
+
+Next to it runs WP4's retry loop (dlq.py): a message that fails is stored and acked, retried with
+backoff, and after RETRY_MAX_ATTEMPTS attempts (default 5) it ends in the dead-letter queue. The
+loop has its own task, so it keeps retrying while the broker is unreachable.
 """
 
 import asyncio
@@ -10,11 +14,14 @@ import logging
 from functools import partial
 from urllib.parse import urlsplit
 
+from review_service import dlq
 from review_service.config import settings
 from review_service.consumer import handler, rabbitmq
 from review_service.db import SessionLocal
 
 log = logging.getLogger("review_service.consumer")
+
+handle = partial(handler.handle, sessionmaker=SessionLocal)  # also what the retry loop runs
 
 RESTART_DELAY = 10.0  # seconds to wait before starting a consumer that stopped
 
@@ -33,7 +40,8 @@ async def run(broker_url: str) -> None:
         broker_url,
         settings.broker_exchange,
         settings.broker_queue,
-        partial(handler.handle, sessionmaker=SessionLocal),
+        handle,
+        on_failure=partial(dlq.capture_failure, sessions=SessionLocal),
     )
 
 
@@ -49,12 +57,16 @@ async def run_forever(broker_url: str, restart_delay: float = RESTART_DELAY) -> 
         await asyncio.sleep(restart_delay)
 
 
-def start() -> asyncio.Task[None] | None:
-    """Start the consumer as a task of the running event loop, unless it's switched off."""
+def start() -> list[asyncio.Task[None]]:
+    """Start the consumer and the retry loop as tasks of the running event loop, unless the
+    consumer is switched off."""
     if not settings.consumer_enabled:
         log.info("The broker consumer is switched off (CONSUMER_ENABLED=false)")
-        return None
+        return []
     if not settings.broker_url:
         log.error(BROKER_URL_MISSING)
-        return None
-    return asyncio.create_task(run_forever(settings.broker_url), name="broker-consumer")
+        return []
+    return [
+        asyncio.create_task(run_forever(settings.broker_url), name="broker-consumer"),
+        asyncio.create_task(dlq.run_retry_loop(SessionLocal, handle), name="message-retries"),
+    ]

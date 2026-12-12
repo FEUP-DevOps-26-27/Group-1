@@ -51,4 +51,4 @@ async def test_it_keeps_going_after_a_failed_request() -> None:
 
 def test_it_only_runs_on_render(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "render_external_url", None)
-    assert keepalive.start() is None
+    assert keepalive.start() == []

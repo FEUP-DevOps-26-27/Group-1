@@ -5,6 +5,7 @@
     make publish type=completed promoter=<userId>    # choose the promoter's userId
     make publish type=cancelled event=<eventId>      # cancel that Event
     make publish type=invalid                        # malformed → IGNORED
+    make poison                                      # always fails: retries, then dead letter
 
 It publishes like the cross-group broker rule asks of G2: it declares the same durable topic
 exchange, sends a persistent message with the type as routing key, and waits for the broker's
@@ -45,6 +46,15 @@ def build(args: argparse.Namespace) -> tuple[str, dict]:
         case "cancelled":
             payload = {"eventId": event_id, "reason": "Sample", "reservationId": str(uuid4())}
             return EVENT_CANCELLED, {**header, "type": EVENT_CANCELLED, "payload": payload}
+        case "poison":
+            # Valid, so the consumer accepts it, but the last instant of year 9999 plus the 2 h
+            # invitation delay overflows, so the handler raises every time (WP4 demo).
+            payload = {
+                "eventId": event_id,
+                "placeId": str(args.place or uuid4()),
+                "completedAt": "9999-12-31T23:59:59.000Z",
+            }
+            return EVENT_COMPLETED, {**header, "type": EVENT_COMPLETED, "payload": payload}
         case _:  # invalid: routed like a real EventCompleted, but its body breaks the contract
             body = {**header, "type": EVENT_COMPLETED, "schemaVersion": 2}
             return EVENT_COMPLETED, {**body, "payload": {"eventId": "not-a-uuid"}}
@@ -69,7 +79,7 @@ async def publish(url: str, routing_key: str, body: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("kind", choices=["completed", "cancelled", "invalid"])
+    parser.add_argument("kind", choices=["completed", "cancelled", "invalid", "poison"])
     parser.add_argument("--event", type=UUID, help="eventId (default: random)")
     parser.add_argument("--place", type=UUID, help="placeId (default: random)")
     parser.add_argument("--msg", type=UUID, help="messageId; reuse one to test duplicates")
