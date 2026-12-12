@@ -42,6 +42,7 @@ ERRORS: dict[str, ErrorType] = {
     "EVENT_CANCELLED": ErrorType(422, "Event cancelled"),
     "INTERNAL_ERROR": ErrorType(500, "Internal error"),
     "REPLAY_FAILED": ErrorType(502, "Replay failed"),
+    "AUTH_UNAVAILABLE": ErrorType(503, "Login check unavailable"),
     "TICKETS_UNAVAILABLE": ErrorType(503, "Tickets unavailable"),
 }
 

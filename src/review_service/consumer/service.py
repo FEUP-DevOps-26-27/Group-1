@@ -23,6 +23,13 @@ log = logging.getLogger("review_service.consumer")
 
 handle = partial(handler.handle, sessionmaker=SessionLocal)  # also what the retry loop runs
 
+
+async def consume(body: bytes) -> None:
+    """`handle`, for a message from the broker: an invalid one goes to our dead-letter queue."""
+    if await handle(body) is handler.Outcome.IGNORED:
+        raise rabbitmq.Unprocessable("invalid message")
+
+
 RESTART_DELAY = 10.0  # seconds to wait before starting a consumer that stopped
 
 BROKER_URL_MISSING = (
@@ -40,7 +47,7 @@ async def run(broker_url: str) -> None:
         broker_url,
         settings.broker_exchange,
         settings.broker_queue,
-        handle,
+        consume,
         on_failure=partial(dlq.capture_failure, sessions=SessionLocal),
     )
 

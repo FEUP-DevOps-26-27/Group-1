@@ -10,7 +10,7 @@ RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-fi
 NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs where it's deployed))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up down api run consume publish poison demo-reads migrate migration \
+.PHONY: help setup dev local up down api run consume publish poison demo-reads token migrate migration \
 	downgrade psql \
 	reset-dev test lint format openapi clean
 
@@ -28,7 +28,8 @@ dev: ## Run the API (:8000, reload, consumer inside) on Neon dev and the real se
 local: up ## Run the API (:8000, reload, consumer inside) with everything on this machine
 	$(MAKE) --no-print-directory api ENV=local
 
-up: ## Start the Docker services (Postgres, RabbitMQ, fake Tickets) and migrate the local Postgres
+up: ## Start the Docker services (Postgres, RabbitMQ, fake Tickets and Gateway) and migrate the local Postgres
+	uv run --env-file config/local.env python scripts/dev_token.py --keys-only
 	docker compose up -d --wait
 	$(MAKE) --no-print-directory migrate ENV=local
 
@@ -53,6 +54,10 @@ poison: ## Publish a message the handler always fails on, to watch the retries a
 
 demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work (needs `make local`)
 	uv run --env-file config/local.env python scripts/demo_reads.py
+
+token: ## Sign a login token for ENV=local: make token [roles=admin] [user=<uuid>]
+	@uv run --env-file config/local.env python scripts/dev_token.py \
+		$(if $(roles),--roles $(roles)) $(if $(user),--user $(user))
 
 migrate: ## Apply pending migrations
 	$(RUN) alembic upgrade head

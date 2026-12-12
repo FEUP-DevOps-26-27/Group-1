@@ -3,7 +3,7 @@
   "info": {
     "title": "Review & Rating Service",
     "summary": "G1 \u00b7 Reviews and aggregate ratings of Events and Venues",
-    "description": "\nReviews (a 1-5 rating and an optional comment) of ended Events and their Venues, and the\naggregate rating of every Event and Venue. Group 1 of the Event Management system.\n\n**Authentication.** Users reach this API through the Gateway (G4), which validates their token and\nforwards `X-User-Id` and `X-User-Roles`. Writes need them; reads don't. Other services may call\nthe reads directly and name themselves in `X-Service-Name`, which grants nothing.\n\n**Errors.** Every error is an RFC 7807 `application/problem+json` body with `title`, `status`,\n`code` and an optional `detail`. Invalid input is `400 VALIDATION_ERROR`.\n",
+    "description": "\nReviews (a 1-5 rating and an optional comment) of ended Events and their Venues, and the\naggregate rating of every Event and Venue. Group 1 of the Event Management system.\n\n**Authentication.** Users reach the reviews through G4's Gateway (`$GATEWAY/reviews...`), which\nforwards their login token unchanged. Writes need it as `Authorization: Bearer <token>`; this\nservice checks its signature against G4's public keys, its issuer, audience and expiry. The user is\nthe token's `sub`, and the `admin` role lets them delete any review and manage the dead-letter\nqueue. `X-User-*` headers are ignored. Reads need no token. Other services may call the reads\ndirectly and name themselves in `X-Service-Name`, which grants nothing.\n\n**Errors.** Every error is an RFC 7807 `application/problem+json` body with `title`, `status`,\n`code` and an optional `detail`. Invalid input is `400 VALIDATION_ERROR`.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -15,38 +15,9 @@
         "summary": "Create Review",
         "description": "Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).\n\nChecks run in the order of report \u00a75.2.3. The body is validated first (by FastAPI), and\nTickets is only called once every check that uses our own DB has passed.",
         "operationId": "create_review_api_v1_reviews_post",
-        "parameters": [
+        "security": [
           {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
-            }
+            "LoginToken": []
           }
         ],
         "requestBody": {
@@ -190,6 +161,76 @@
                       "title": "Unauthenticated",
                       "status": 401,
                       "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE | TICKETS_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  },
+                  "TICKETS_UNAVAILABLE": {
+                    "value": {
+                      "title": "Tickets unavailable",
+                      "status": 503,
+                      "code": "TICKETS_UNAVAILABLE"
                     }
                   }
                 }
@@ -386,69 +427,6 @@
                       "title": "Event cancelled",
                       "status": 422,
                       "code": "EVENT_CANCELLED"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "TICKETS_UNAVAILABLE",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
-                  "properties": {
-                    "title": {
-                      "examples": [
-                        "Review not found"
-                      ],
-                      "title": "Title",
-                      "type": "string"
-                    },
-                    "status": {
-                      "examples": [
-                        404
-                      ],
-                      "title": "Status",
-                      "type": "integer"
-                    },
-                    "code": {
-                      "examples": [
-                        "REVIEW_NOT_FOUND"
-                      ],
-                      "title": "Code",
-                      "type": "string"
-                    },
-                    "detail": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ],
-                      "examples": [
-                        "No review with this id"
-                      ],
-                      "title": "Detail"
-                    }
-                  },
-                  "required": [
-                    "title",
-                    "status",
-                    "code"
-                  ],
-                  "title": "Problem",
-                  "type": "object"
-                },
-                "examples": {
-                  "TICKETS_UNAVAILABLE": {
-                    "value": {
-                      "title": "Tickets unavailable",
-                      "status": 503,
-                      "code": "TICKETS_UNAVAILABLE"
                     }
                   }
                 }
@@ -789,6 +767,11 @@
         "summary": "Update Review",
         "description": "Edit rating and/or comment. Author only (ADMIN can delete, not edit).\n\n`\"content\": null` removes the comment; an omitted field is left as it is.",
         "operationId": "update_review_api_v1_reviews__reviewId__patch",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "reviewId",
@@ -798,38 +781,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Reviewid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -980,6 +931,69 @@
               }
             }
           },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "NOT_AUTHOR",
             "content": {
@@ -1115,6 +1129,11 @@
         "summary": "Delete Review",
         "description": "Delete a review. Author or ADMIN (moderation, FR8).",
         "operationId": "delete_review_api_v1_reviews__reviewId__delete",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "reviewId",
@@ -1124,38 +1143,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Reviewid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -1283,6 +1270,69 @@
                       "title": "Unauthenticated",
                       "status": 401,
                       "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
                     }
                   }
                 }
@@ -1646,6 +1696,11 @@
         "summary": "List Dead Letters",
         "description": "Messages we gave up on, newest first, one page at a time. By default only those nobody\nhas handled yet.",
         "operationId": "list_dead_letters_api_v1_admin_dead_letters_get",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "status",
@@ -1684,38 +1739,6 @@
               "title": "Offset"
             },
             "description": "Messages to skip"
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
-            }
           }
         ],
         "responses": {
@@ -1859,6 +1882,69 @@
               }
             }
           },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
             "description": "FORBIDDEN",
             "content": {
@@ -1933,6 +2019,11 @@
         "summary": "Replay Dead Letter",
         "description": "Process the message again, now. On success it is marked resolved.\n\nIf it fails again it stays open, with one more attempt and the new error, and the response is\n`502 REPLAY_FAILED`.",
         "operationId": "replay_dead_letter_api_v1_admin_dead_letters__dlqId__replay_post",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "dlqId",
@@ -1942,38 +2033,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Dlqid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -2108,6 +2167,69 @@
                       "title": "Unauthenticated",
                       "status": 401,
                       "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
                     }
                   }
                 }
@@ -2377,6 +2499,11 @@
         "summary": "Discard Dead Letter",
         "description": "Give up on the message for good. It stays in the list as resolved, as an audit trail.",
         "operationId": "discard_dead_letter_api_v1_admin_dead_letters__dlqId__discard_post",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "dlqId",
@@ -2386,38 +2513,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Dlqid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -2552,6 +2647,69 @@
                       "title": "Unauthenticated",
                       "status": 401,
                       "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
                     }
                   }
                 }
@@ -3328,6 +3486,14 @@
         ],
         "title": "VenueRatingSummary"
       }
+    },
+    "securitySchemes": {
+      "LoginToken": {
+        "type": "http",
+        "description": "The access_token from G4's `POST /users/login`, through the Gateway",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
     }
   },
   "tags": [
@@ -3341,7 +3507,7 @@
     },
     {
       "name": "admin",
-      "description": "Dead-letter queue: list, replay or discard (ADMIN only)."
+      "description": "Dead-letter queue: list, replay or discard (`admin` role only)."
     },
     {
       "name": "ops",

@@ -7,9 +7,10 @@
     make publish type=invalid                        # malformed → IGNORED
     make poison                                      # always fails: retries, then dead letter
 
-It publishes like the cross-group broker rule asks of G2: it declares the same durable topic
-exchange, sends a persistent message with the type as routing key, and waits for the broker's
-confirmation.
+It publishes as G2 would on G4's broker: as G2's user (g2-events, with its local password from G4's
+local platform), to G2's existing `events` exchange, a persistent message with the type as routing
+key, and it waits for the broker's confirmation. Only to the local broker: other groups consume the
+real one (G3 refunds on EventCancelled).
 """
 
 import argparse
@@ -27,6 +28,7 @@ from review_service.config import settings
 from review_service.consumer.messages import EVENT_CANCELLED, EVENT_COMPLETED
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+G2_USER, G2_LOCAL_PASSWORD = "g2-events", "local-g2-events-password"  # G4's local broker
 
 
 def build(args: argparse.Namespace) -> tuple[str, dict]:
@@ -63,9 +65,7 @@ def build(args: argparse.Namespace) -> tuple[str, dict]:
 async def publish(url: str, routing_key: str, body: dict) -> None:
     async with await aio_pika.connect(url) as connection:
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
-        exchange = await channel.declare_exchange(
-            settings.broker_exchange, aio_pika.ExchangeType.TOPIC, durable=True
-        )
+        exchange = await channel.get_exchange(settings.broker_exchange, ensure=True)
         message = aio_pika.Message(
             json.dumps(body).encode(),
             content_type="application/json",
@@ -84,18 +84,15 @@ def main() -> int:
     parser.add_argument("--place", type=UUID, help="placeId (default: random)")
     parser.add_argument("--msg", type=UUID, help="messageId; reuse one to test duplicates")
     parser.add_argument("--promoter", type=UUID, help="promoter's userId (default: random)")
-    parser.add_argument("--force", action="store_true", help="allow a non-local broker")
     args = parser.parse_args()
 
-    url = settings.broker_url
-    if not url:
+    if not settings.broker_url:
         sys.exit("BROKER_URL is not set. Run `make local`, then `make publish ENV=local`.")
-    host = urlsplit(url).hostname
-    if host not in LOCAL_HOSTS and not args.force:
-        sys.exit(
-            f"Refusing to publish fake G2 messages to {host}: other groups consume them "
-            "(G3 refunds on EventCancelled). Use the local broker, or --force if you're sure."
-        )
+    broker = urlsplit(settings.broker_url)
+    if broker.hostname not in LOCAL_HOSTS:
+        sys.exit(f"Refusing to publish fake G2 messages to {broker.hostname}: use ENV=local.")
+    host = f"{broker.hostname}:{broker.port or 5672}"
+    url = broker._replace(netloc=f"{G2_USER}:{G2_LOCAL_PASSWORD}@{host}").geturl()
 
     routing_key, body = build(args)
     try:

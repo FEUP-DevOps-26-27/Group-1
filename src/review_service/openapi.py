@@ -12,9 +12,12 @@ DESCRIPTION = """
 Reviews (a 1-5 rating and an optional comment) of ended Events and their Venues, and the
 aggregate rating of every Event and Venue. Group 1 of the Event Management system.
 
-**Authentication.** Users reach this API through the Gateway (G4), which validates their token and
-forwards `X-User-Id` and `X-User-Roles`. Writes need them; reads don't. Other services may call
-the reads directly and name themselves in `X-Service-Name`, which grants nothing.
+**Authentication.** Users reach the reviews through G4's Gateway (`$GATEWAY/reviews...`), which
+forwards their login token unchanged. Writes need it as `Authorization: Bearer <token>`; this
+service checks its signature against G4's public keys, its issuer, audience and expiry. The user is
+the token's `sub`, and the `admin` role lets them delete any review and manage the dead-letter
+queue. `X-User-*` headers are ignored. Reads need no token. Other services may call the reads
+directly and name themselves in `X-Service-Name`, which grants nothing.
 
 **Errors.** Every error is an RFC 7807 `application/problem+json` body with `title`, `status`,
 `code` and an optional `detail`. Invalid input is `400 VALIDATION_ERROR`.
@@ -23,7 +26,10 @@ the reads directly and name themselves in `X-Service-Name`, which grants nothing
 TAGS = [
     {"name": "reviews", "description": "Write, edit, delete and read reviews."},
     {"name": "ratings", "description": "Aggregate ratings, computed from the reviews."},
-    {"name": "admin", "description": "Dead-letter queue: list, replay or discard (ADMIN only)."},
+    {
+        "name": "admin",
+        "description": "Dead-letter queue: list, replay or discard (`admin` role only).",
+    },
     {"name": "ops", "description": "Probes for the orchestrator. Not exposed through the Gateway."},
 ]
 

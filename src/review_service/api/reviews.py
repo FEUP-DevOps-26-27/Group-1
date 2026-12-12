@@ -20,14 +20,14 @@ logger = logging.getLogger(__name__)
 
 ReviewId = Annotated[UUID, Path(alias="reviewId")]
 TicketsDep = Annotated[TicketsClient, Depends(get_tickets_client)]
+AUTH_ERRORS = ("VALIDATION_ERROR", "UNAUTHENTICATED", "AUTH_UNAVAILABLE")
 
 
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
     responses=problems(
-        "VALIDATION_ERROR",
-        "UNAUTHENTICATED",
+        *AUTH_ERRORS,
         "NOT_ATTENDEE",
         "ALREADY_REVIEWED",
         "EVENT_NOT_ENDED",
@@ -128,7 +128,7 @@ async def get_review(review_id: ReviewId, session: SessionDep) -> Review:
 
 @router.patch(
     "/{reviewId}",
-    responses=problems("VALIDATION_ERROR", "UNAUTHENTICATED", "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
+    responses=problems(*AUTH_ERRORS, "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
 )
 async def update_review(
     review_id: ReviewId, body: ReviewUpdate, user: CurrentUser, session: SessionDep
@@ -161,7 +161,7 @@ async def update_review(
 @router.delete(
     "/{reviewId}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=problems("VALIDATION_ERROR", "UNAUTHENTICATED", "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
+    responses=problems(*AUTH_ERRORS, "NOT_AUTHOR", "REVIEW_NOT_FOUND"),
 )
 async def delete_review(review_id: ReviewId, user: CurrentUser, session: SessionDep) -> None:
     """Delete a review. Author or ADMIN (moderation, FR8)."""

@@ -1,0 +1,92 @@
+{
+  "users": [
+    {
+      "name": "dcn_admin",
+      "password": "local-dev-password",
+      "tags": [
+        "administrator"
+      ]
+    },
+    {
+      "name": "g1-reviews",
+      "password": "local-g1-reviews-password",
+      "tags": [],
+      "limits": {
+        "max-connections": 10,
+        "max-channels": 50
+      }
+    },
+    {
+      "name": "g2-events",
+      "password": "local-g2-events-password",
+      "tags": [],
+      "limits": {
+        "max-connections": 10,
+        "max-channels": 50
+      }
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "permissions": [
+    {
+      "user": "dcn_admin",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "g1-reviews",
+      "vhost": "/",
+      "configure": "^(g1\\..+|reviews)$",
+      "write": "^(g1\\..+|reviews|system\\.logs)$",
+      "read": "^(g1\\..+|reviews|events|ticketing\\.events|billing\\.events|places)$"
+    },
+    {
+      "user": "g2-events",
+      "vhost": "/",
+      "configure": "^(g2\\..+|events)$",
+      "write": "^(g2\\..+|events|system\\.logs)$",
+      "read": "^(g2\\..+|reviews|events|ticketing\\.events|billing\\.events|places)$"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "g1.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "vhost": "/",
+      "name": "dcn-g1-reviews",
+      "pattern": "^g1\\.",
+      "apply-to": "queues",
+      "priority": 10,
+      "definition": {
+        "max-length": 10000,
+        "max-length-bytes": 52428800,
+        "overflow": "reject-publish",
+        "message-ttl": 604800000
+      }
+    }
+  ]
+}

@@ -26,7 +26,7 @@ def test_author_can_delete(client: TestClient, db: Engine, seed: Seed):
     assert stored_reviews(db, event_id) == []
 
 
-@pytest.mark.parametrize("roles", ["ADMIN", "USER,ADMIN"])
+@pytest.mark.parametrize("roles", ["admin", "client,admin"])
 def test_admin_can_delete_anyones_review(
     client: TestClient, db: Engine, seed: Seed, roles: str, caplog: pytest.LogCaptureFixture
 ):
@@ -74,7 +74,7 @@ def test_unknown_review_is_404(client: TestClient):
 
 
 def test_admin_on_unknown_review_is_404(client: TestClient):
-    resp = client.delete(url(uuid4()), headers=user_headers(uuid4(), roles="ADMIN"))
+    resp = client.delete(url(uuid4()), headers=user_headers(uuid4(), roles="admin"))
 
     assert_problem(resp, 404, "REVIEW_NOT_FOUND")
 

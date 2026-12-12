@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+from dev_token import mint
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -81,7 +82,7 @@ def main() -> None:
         sys.exit(f"Refusing to seed demo data into {host}: run it with ENV=local.")
 
     event_id, venue_id, review_id = seed()
-    user = {"X-User-Id": str(uuid4()), "X-User-Roles": "USER"}
+    user = {"Authorization": f"Bearer {mint(uuid4())}"}  # a logged-in client, as from G4
     new_review = {
         "eventId": event_id,
         "target": "EVENT",

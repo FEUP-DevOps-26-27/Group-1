@@ -105,8 +105,19 @@ def test_update_and_delete(client: TestClient, review_id: str):
         ("patch", client.patch(f"{REVIEWS}/{uuid4()}", json={"rating": 5}, headers=stranger)),
         ("delete", client.delete(url, headers=stranger)),  # 403
         ("delete", client.delete(url)),  # 401
-        ("delete", client.delete(url, headers=user_headers(uuid4(), "ADMIN"))),  # 204
+        ("delete", client.delete(url, headers=user_headers(uuid4(), "admin"))),  # 204
         ("delete", client.delete(url, headers=stranger)),  # 404
+    ):
+        assert_matches_spec(resp, method, REVIEW)
+
+
+def test_login_check_unavailable(client: TestClient, review_id: str, unreachable_keys: None):
+    url = f"{REVIEWS}/{review_id}"
+    user = user_headers(uuid4())
+
+    for method, resp in (
+        ("patch", client.patch(url, json={"rating": 5}, headers=user)),  # 503
+        ("delete", client.delete(url, headers=user)),  # 503
     ):
         assert_matches_spec(resp, method, REVIEW)
 
@@ -137,11 +148,13 @@ def test_spec_documents_status_codes_the_calls_cover():
         ("patch", REVIEW, "401"),
         ("patch", REVIEW, "403"),
         ("patch", REVIEW, "404"),
+        ("patch", REVIEW, "503"),
         ("delete", REVIEW, "204"),
         ("delete", REVIEW, "400"),
         ("delete", REVIEW, "401"),
         ("delete", REVIEW, "403"),
         ("delete", REVIEW, "404"),
+        ("delete", REVIEW, "503"),
         ("get", EVENT_RATING, "200"),
         ("get", EVENT_RATING, "400"),
         ("get", VENUE_RATING, "200"),

@@ -15,12 +15,19 @@ class Settings(BaseSettings):
     tickets_url: str | None = None
     tickets_timeout_s: float = 2.0
 
+    # G4's API Gateway (report §6), which signs the login tokens. The API checks each token against
+    # the public keys at {GATEWAY_URL}/.well-known/jwks.json and requires `iss` to be this URL.
+    # Unset: requests that need a login answer 503 AUTH_UNAVAILABLE; reads keep working.
+    gateway_url: str | None = None
+
     # G4's RabbitMQ, amqps://USER:PASSWORD@HOST:5671/ in production. Unset: the consumer logs an
     # error and doesn't start (the API is unaffected).
     broker_url: str | None = None
-    # G2's exchange (confirmed by G2): durable, topic, routing key = message type.
+    # G2's exchange (confirmed by G2; created by G4): topic, routing key = message type.
     broker_exchange: str = "events"
-    broker_queue: str = "reviews"  # our own durable queue
+    # Our own durable queue. G4 lets us declare only `g1.*` queues; its dead letters go to
+    # `<queue>.dlq`.
+    broker_queue: str = "g1.events"
     # The consumer runs inside the API process (main.py), because Render's free tier has no
     # background workers. The tests switch it off.
     consumer_enabled: bool = True

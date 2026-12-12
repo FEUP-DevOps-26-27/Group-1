@@ -25,6 +25,10 @@ htmlcov/
 *.swp
 .DS_Store
 
+# Signing key and public keys for the local Gateway stand-in (`make token`)
+.local/
+mocks/gateway/__files/
+
 # Local agent notes
 CLAUDE.md
 AGENTS.md

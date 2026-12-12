@@ -1,8 +1,10 @@
 """RabbitMQ adapter (aio-pika): the only module that knows which broker we use.
 
-Follows the cross-group broker rule: each publisher owns a durable topic exchange named after
-itself, the routing key is the message type, and each consumer declares that exchange itself (same
-settings), declares its own durable queue, binds it by routing key, and acks after handling.
+Follows G4's broker rules (integration guide, 11 Dec): every exchange belongs to the group that
+publishes to it, so G2's is only checked (passive), never declared; our queues are named `g1.*`,
+durable, and dead-letter to G4's `g1.dlx`, which routes to `<queue>.dlq`; the routing key is the
+message type; we ack only after handling, and reject what can never be handled, so it goes to the
+dead-letter queue.
 
 RabbitMQ drops messages that match no queue, so the queue must be bound before G2 publishes.
 Once it exists it is durable: messages wait there while this worker is down.
@@ -15,7 +17,7 @@ from typing import Protocol
 
 import aio_pika
 from aio_pika.abc import AbstractChannel, AbstractQueue
-from aio_pika.exceptions import ChannelPreconditionFailed
+from aio_pika.exceptions import ChannelNotFoundEntity, ChannelPreconditionFailed
 from aiormq.exceptions import ChannelAccessRefused
 
 from review_service.consumer.messages import ROUTING_KEYS
@@ -24,10 +26,16 @@ log = logging.getLogger(__name__)
 
 PREFETCH = 10  # unacked messages the broker hands us at a time
 REDELIVERY_DELAY = 5.0  # seconds to wait before handing back a message we failed to handle
+DEAD_LETTER_EXCHANGE = "g1.dlx"  # created by G4; direct, routes by the queue's name
 
 Handle = Callable[[bytes], Awaitable[object]]
 # WP4: stores a message that failed (message_retries, later dead_letter_messages). See dlq.py.
 OnFailure = Callable[[bytes, Exception], Awaitable[object]]
+
+
+class Unprocessable(Exception):
+    """Raised by a handler for a message that can never be handled (say, invalid). The broker
+    moves it to our dead-letter queue instead of redelivering it."""
 
 
 class Delivery(Protocol):
@@ -38,6 +46,8 @@ class Delivery(Protocol):
     async def ack(self) -> None: ...
 
     async def nack(self, *, requeue: bool = True) -> None: ...
+
+    async def reject(self, *, requeue: bool = False) -> None: ...
 
 
 async def process_one(
@@ -55,6 +65,10 @@ async def process_one(
     """
     try:
         await handle(message.body)
+    except Unprocessable as exc:
+        log.warning("Rejected to the dead-letter queue: %s", exc)
+        await message.reject(requeue=False)
+        return
     except Exception as exc:
         log.exception("Failed to handle a message")
         if on_failure is not None:
@@ -73,29 +87,46 @@ async def process_one(
 
 
 async def declare(channel: AbstractChannel, exchange_name: str, queue_name: str) -> AbstractQueue:
-    """Declare G2's exchange and our queue, and bind them. Safe to repeat."""
+    """Check G2's exchange, declare our queue and its dead-letter queue, and bind them.
+
+    Safe to repeat. G4 creates the exchanges (G2's and our `g1.dlx`); we never declare them.
+    """
     try:
-        exchange = await channel.declare_exchange(
-            exchange_name, aio_pika.ExchangeType.TOPIC, durable=True
+        exchange = await channel.get_exchange(exchange_name, ensure=True)  # passive: must exist
+        dead_letter_exchange = await channel.get_exchange(DEAD_LETTER_EXCHANGE, ensure=True)
+    except ChannelNotFoundEntity:
+        log.error(
+            "Exchange %r or %r does not exist. G4 creates every group's exchange on the broker; "
+            "ask them, or check BROKER_EXCHANGE.",
+            exchange_name,
+            DEAD_LETTER_EXCHANGE,
         )
-        queue = await channel.declare_queue(queue_name, durable=True)
+        raise
+    try:
+        dead_letters = await channel.declare_queue(f"{queue_name}.dlq", durable=True)
+        queue = await channel.declare_queue(
+            queue_name,
+            durable=True,
+            arguments={
+                "x-dead-letter-exchange": DEAD_LETTER_EXCHANGE,
+                "x-dead-letter-routing-key": queue_name,
+            },
+        )
     except ChannelPreconditionFailed:
         log.error(
-            "Exchange %r or queue %r already exists with different settings. The broker rule "
-            "says both are durable, the exchange of type topic, with no extra arguments.",
-            exchange_name,
+            "Queue %r already exists with other settings (from before G4's dead-letter rule). "
+            "Delete it on the broker; it is declared again on the next start.",
             queue_name,
         )
         raise
     except ChannelAccessRefused:
         log.error(
-            "Our broker user may not declare exchange %r or queue %r. The broker rule has each "
-            "consumer declare the publisher's exchange, so G4 must grant our user 'configure' on "
-            "both (and 'read' on the exchange, to bind).",
-            exchange_name,
+            "Our broker user may not declare queue %r. G4 only lets us declare queues named g1.*; "
+            "check BROKER_QUEUE.",
             queue_name,
         )
         raise
+    await dead_letters.bind(dead_letter_exchange, routing_key=queue_name)
     for routing_key in ROUTING_KEYS:
         await queue.bind(exchange, routing_key=routing_key)
     return queue

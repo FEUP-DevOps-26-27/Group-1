@@ -46,7 +46,7 @@ class EventCompletedPayload(_Camel):
     event_id: UUID
     place_id: UUID  # G5's venueId
     completed_at: AwareDatetime  # when G2 marked it COMPLETED, always after its endDateTime
-    # The promoter's userId (the X-User-Id the Gateway sends), so WP1 can stop promoters reviewing
+    # The promoter's userId (the `sub` of their login token), so WP1 can stop promoters reviewing
     # their own Event. Not G2's promoterId, which is a different id. Optional until G2 sends it.
     promoter_user_id: UUID | None = None
 

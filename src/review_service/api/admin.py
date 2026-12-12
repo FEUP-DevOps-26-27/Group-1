@@ -1,10 +1,8 @@
 """Admin endpoints for the dead-letter queue: list, replay and discard failed broker messages.
 
-ADMIN only. The Gateway (G4) routes only `/api/v1/reviews*` and `/api/v1/ratings*` to us, so these
-are reached directly (operations, demos), with `X-User-Id` and `X-User-Roles: ADMIN`.
-
-Like every endpoint here, they trust the identity headers, which only the Gateway can set because
-the service is reachable only through it (report §6). That is a property of the deployment (G4).
+Only for users whose login token has the `admin` role (auth.py). G4's Gateway routes only
+`/reviews*` to us, so these are called on the service's own URL (operations, demos), with the same
+`Authorization: Bearer <token>` as any other request.
 """
 
 from datetime import datetime
@@ -44,7 +42,7 @@ router = APIRouter(
 )
 
 DeadLetterId = Annotated[UUID, Path(alias="dlqId")]
-AUTH_ERRORS = ("VALIDATION_ERROR", "UNAUTHENTICATED", "FORBIDDEN")
+AUTH_ERRORS = ("VALIDATION_ERROR", "UNAUTHENTICATED", "AUTH_UNAVAILABLE", "FORBIDDEN")
 MAX_LIMIT = 500
 
 
