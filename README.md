@@ -20,24 +20,37 @@ Both start the API with reload, and the broker consumer runs inside it; Ctrl-C s
 
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
-| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | local RabbitMQ and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's broker (`BROKER_URL` in `.env.dev`, our queue `reviews-dev`) and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
+| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | stand-ins for G4's broker and Gateway, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
 In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
 
-The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). The API takes the user from the Gateway's headers, so send them yourself:
+The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503).
+
+## Logins
+
+G4's Gateway routes `/reviews` and `/reviews/*` to us, after our base URL `https://<host>/api/v1` (so `$GATEWAY/reviews/42` reaches `/api/v1/reviews/42`), only for logged-in users, and forwards their token unchanged (G4's integration guide). It doesn't route `/ratings` yet. Writes need it as `Authorization: Bearer <token>`; reads need none. `auth.py` checks it like G4 asks every service to: an RS256 signature from one of G4's public keys (`$GATEWAY_URL/.well-known/jwks.json`, cached for 5 minutes), issuer `GATEWAY_URL`, audience `dcn-event-platform`, not expired (tokens last 1 hour). The user is the token's `sub`; its `roles` (`client`, `venue-manager`, `admin`) matter only for `admin`, who may delete any review and manage the dead-letter queue. `X-User-*` headers are ignored. A bad or missing token is `401 UNAUTHENTICATED`; if G4's keys can't be fetched, writes answer `503 AUTH_UNAVAILABLE` and reads keep working.
+
+With `ENV=local`, `make token` signs tokens like G4's (its key pair is made on first use, in `.local/`) and the Gateway stand-in on :8080 serves the public half. In Swagger, click **Authorize** and paste one:
 
 ```sh
-curl -X POST localhost:8000/api/v1/reviews -H "X-User-Id: $(uuidgen)" -H "X-User-Roles: USER" \
+make token                         # a client (always the same demo user)
+make token roles=admin             # an admin
+make token user=$(uuidgen)         # another user
+
+TOKEN=$(make -s token)
+curl -X POST localhost:8000/api/v1/reviews -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"eventId": "<an ended event>", "target": "EVENT", "rating": 5}'
 ```
 
+The stand-ins use the same ports, users and passwords as G4's local platform (their repo: `docker compose up -d --build`). To try against theirs, `docker compose stop gateway rabbitmq`, start it with `G1_URL=http://host.docker.internal:8000/api/v1`, and get a token from its `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
+
 ## Broker consumer (WP3)
 
-The consumer runs inside the API process (`consumer/service.py`, started by `main.py`), because Render's free tier has no background workers. It consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
+The consumer runs inside the API process (`consumer/service.py`, started by `main.py`), because Render's free tier has no background workers. It consumes G2's `EventCompleted` and `EventCancelled` from G4's RabbitMQ into `reviewable_events`, following G4's broker rules: G2's `events` exchange already exists (G4 creates it), so we only check it; our queue is `g1.events`, durable, with `g1.dlx` as its dead-letter exchange, which routes rejected messages to `g1.events.dlq`. It skips repeats by `messageId` (`processed_messages`) and acks a message only after the database commit. The message contract lives in `src/review_service/consumer/messages.py`.
 
-In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and doesn't start, and the API runs anyway. If the consumer stops (the broker is unreachable, or refuses our queue), it starts again after 10 s while the API keeps serving. `make consume` runs one in its own process; `CONSUMER_ENABLED=false` keeps it out of the API. RabbitMQ drops messages that match no queue, so in production the consumer must have started once (declaring and binding our `reviews` queue) before G2 publishes anything.
+In production `BROKER_URL` is G4's broker (RabbitMQ 3.13 on Amazon MQ, TLS only: `amqps://USER:PASSWORD@HOST:5671/`), which G4 sends each group privately. Until we have it, it stays unset: the consumer then logs an error and doesn't start, and the API runs anyway. If the consumer stops (the broker is unreachable, or refuses our queue), it starts again after 10 s while the API keeps serving. `make consume` runs one in its own process; `CONSUMER_ENABLED=false` keeps it out of the API. RabbitMQ drops messages that match no queue, so in production the consumer must have started once (declaring and binding `g1.events`) before G2 publishes anything.
 
 With `make local` running, in a second terminal:
 
@@ -45,11 +58,11 @@ With `make local` running, in a second terminal:
 make publish ENV=local type=completed                   # an Event ends → PROCESSED → ENDED
 make publish ENV=local type=completed msg=<messageId>   # same messageId again → DUPLICATE
 make publish ENV=local type=cancelled event=<eventId>   # → CANCELLED
-make publish ENV=local type=invalid                     # → IGNORED (logged)
+make publish ENV=local type=invalid                     # → IGNORED (logged, then in g1.events.dlq)
 make publish ENV=local type=completed promoter=<userId> # choose the promoter's userId
 ```
 
-Every consumer on the `reviews` queue gets a share of the messages, so stop any other `make consume` first. Stop the API, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, guest/guest). `make publish` refuses to send to any broker other than localhost. To see the rows, `make psql ENV=local`:
+`make publish` publishes as G2 does (user `g2-events`), and only to the local broker. Every consumer on `g1.events` gets a share of the messages, so stop any other `make consume` first. Stop the API, publish, and the message waits in the queue until it starts again (RabbitMQ UI: http://localhost:15672, `dcn_admin` / `local-dev-password`). To see the rows, `make psql ENV=local`:
 
 ```sql
 SELECT * FROM reviewable_events ORDER BY changed_at DESC LIMIT 5;
@@ -63,7 +76,8 @@ Production is one free Render web service: the API, with the broker consumer ins
 | Variable | Value |
 |---|---|
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Neon `production` (from `.env.prod`) |
-| `BROKER_URL` | G4's broker, `amqps://USER:PASSWORD@HOST:5671/` |
+| `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com` |
+| `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
 | `TICKETS_URL` | G3's Tickets |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
 
@@ -101,9 +115,9 @@ make poison ENV=local                              # terminal 2
 
 Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
 
-An ADMIN manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway only routes `/reviews*` and `/ratings*`, so call the service directly, sending `X-User-Id` and `X-User-Roles: ADMIN`. Like every endpoint of this service, these trust the identity headers, because we assume (report §6) that the service is reachable only through the Gateway, which validates the token and sets them. Enforcing that (private network, no public port) is part of the deployment, not of this repository.
+A user with the `admin` role manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway routes only `/reviews*` to us, so call the service directly, with the same login token as any other request.
 
-A message that is not valid (broken JSON, a field of the wrong type) is not retried, because it would fail the same way every time. The consumer logs why (`IGNORED invalid message: ...`) and drops it, as report §5.1.1 says, so it never reaches the dead-letter queue. Only valid messages that kept failing end up there.
+A message that is not valid (broken JSON, a field of the wrong type) is not retried, because it would fail the same way every time. The consumer logs why (`IGNORED invalid message: ...`) and rejects it, so the broker moves it to `g1.events.dlq`, as G4's rules ask; it never reaches the database's dead-letter table. Only valid messages that kept failing end up there.
 
 The endpoints:
 
@@ -116,13 +130,19 @@ The endpoints:
 With `make local` or `make dev` running, from another terminal:
 
 ```sh
-curl -H "X-User-Id: $(uuidgen)" -H "X-User-Roles: ADMIN" \
+curl -H "Authorization: Bearer $(make -s token roles=admin)" \
   "http://127.0.0.1:8000/api/v1/admin/dead-letters?status=ALL"
 ```
 
-A user without the ADMIN role gets `403 FORBIDDEN`. To see the retries and dead letters themselves, run `make psql`:
+A user without the `admin` role gets `403 FORBIDDEN`. To see the retries and dead letters themselves, run `make psql`:
 
 ```sql
 SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
 SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messages ORDER BY dead_at DESC;
 ```
+
+## API docs
+
+With `make local` or `make dev` running, Swagger UI is at http://127.0.0.1:8000/docs (try requests from the browser) and ReDoc at http://127.0.0.1:8000/redoc.
+
+The OpenAPI document is committed as `openapi.json`. After changing the API, run `make openapi`: a test fails while the file is out of date.

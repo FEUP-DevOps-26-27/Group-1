@@ -1,24 +1,41 @@
-"""Identity forwarded by the Gateway (report §5.2.1, §6).
+"""Who is calling: the user in the login token (report §5.2.1, §6).
 
-The Gateway (G4) validates the JWT and forwards `X-User-Id` (the token's `sub`) and
-`X-User-Roles` (plural: a comma-separated list from the token's roles claim). The names come from
-G4's dcn-stack.ts, since the report doesn't name them.
+G4's Gateway forwards the user's token unchanged, as `Authorization: Bearer <JWT>`, and sends no
+identity headers, so every service verifies the token itself (G4's integration guide, 11 Dec):
 
-`X-Service-Name` is deliberately ignored: it proves nothing (§6), so a request that carries only
-that header has no user and is rejected on every route that depends on `CurrentUser`.
+- an RS256 signature, checked with G4's public keys from `{GATEWAY_URL}/.well-known/jwks.json`;
+- `iss` is GATEWAY_URL, `aud` is `dcn-event-platform`, and it hasn't expired (tokens last 1 h);
+- the user is `sub` (a UUID); `roles` is comma-separated: `client`, `venue-manager`, `admin`.
+
+Only `admin` matters to us: it lets a user delete any review and manage the dead-letter queue.
+`X-User-*` headers are ignored, since anyone can send them. Reads take no token, so they keep
+working when G4's keys can't be fetched (NFR1).
 """
 
+import logging
 from dataclasses import dataclass
-from typing import Annotated
+from functools import cache
+from typing import Annotated, Any, Protocol
 from uuid import UUID
 
-from fastapi import Depends, Header
+import jwt
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from review_service.config import settings
 from review_service.errors import ApiError
 from review_service.schemas import Role
 
-USER_ID_HEADER = "X-User-Id"
-ROLES_HEADER = "X-User-Roles"
+AUDIENCE = "dcn-event-platform"
+ADMIN_ROLE = "admin"
+
+log = logging.getLogger(__name__)
+_bearer = HTTPBearer(
+    auto_error=False,
+    scheme_name="LoginToken",
+    bearerFormat="JWT",
+    description="The access_token from G4's `POST /users/login`, through the Gateway",
+)
 
 
 @dataclass(frozen=True)
@@ -27,23 +44,56 @@ class Identity:
     role: Role
 
 
-def current_user(
-    user_id: Annotated[str | None, Header(alias=USER_ID_HEADER)] = None,
-    roles: Annotated[str | None, Header(alias=ROLES_HEADER)] = None,
-) -> Identity:
-    """401 UNAUTHENTICATED unless the Gateway forwarded a valid user id.
+class SigningKeys(Protocol):
+    """Finds the public key that signed a token (jwt.PyJWKClient, or a fake in the tests)."""
 
-    The user is ADMIN if ADMIN is in the roles list, otherwise USER (least privilege). Missing
-    headers and role names we don't use are ignored.
+    def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK: ...
+
+
+@cache
+def signing_keys() -> SigningKeys:
+    """G4's public keys, fetched on first use and cached for 5 minutes."""
+    if settings.gateway_url is None:
+        log.error("GATEWAY_URL is not set, so no login token can be verified")
+        raise ApiError("AUTH_UNAVAILABLE", "Logins can't be checked right now")
+    return jwt.PyJWKClient(f"{settings.gateway_url}/.well-known/jwks.json", lifespan=300, timeout=2)
+
+
+def current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    keys: Annotated[SigningKeys, Depends(signing_keys)],
+) -> Identity:
+    """401 UNAUTHENTICATED unless the request carries a valid login token.
+
+    The user is ADMIN if `admin` is among the token's roles, otherwise USER (least privilege).
     """
-    if user_id is None:
-        raise ApiError("UNAUTHENTICATED", "No authenticated user")
+    if credentials is None:
+        raise ApiError("UNAUTHENTICATED", "Send the login token as `Authorization: Bearer <token>`")
+    claims = _verify(credentials.credentials, keys)
     try:
-        parsed_id = UUID(user_id)
+        user_id = UUID(str(claims["sub"]))
     except ValueError:
-        raise ApiError("UNAUTHENTICATED", f"{USER_ID_HEADER} is not a valid user id") from None
-    names = {name.strip() for name in (roles or "").split(",")}
-    return Identity(user_id=parsed_id, role=Role.ADMIN if Role.ADMIN in names else Role.USER)
+        raise ApiError("UNAUTHENTICATED", "The token's `sub` is not a user id") from None
+    roles = {role.strip() for role in str(claims.get("roles", "")).split(",")}
+    return Identity(user_id=user_id, role=Role.ADMIN if ADMIN_ROLE in roles else Role.USER)
+
+
+def _verify(token: str, keys: SigningKeys) -> dict[str, Any]:
+    try:
+        key = keys.get_signing_key_from_jwt(token).key
+        return jwt.decode(
+            token,
+            key,
+            algorithms=["RS256"],
+            audience=AUDIENCE,
+            issuer=settings.gateway_url,
+            options={"require": ["exp", "iss", "aud", "sub"]},
+        )
+    except jwt.PyJWKClientConnectionError:
+        log.exception("Could not fetch G4's signing keys")
+        raise ApiError("AUTH_UNAVAILABLE", "Logins can't be checked right now") from None
+    except jwt.PyJWTError as exc:
+        raise ApiError("UNAUTHENTICATED", f"Invalid login token: {exc}") from None
 
 
 CurrentUser = Annotated[Identity, Depends(current_user)]

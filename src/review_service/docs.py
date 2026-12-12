@@ -47,7 +47,11 @@ def add_docs(app: FastAPI) -> None:
 
     @router.get("/docs")
     async def swagger_ui() -> HTMLResponse:
-        return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{app.title} - Swagger UI")
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json",
+            title=f"{app.title} - Swagger UI",
+            swagger_ui_parameters=app.swagger_ui_parameters,
+        )
 
     @router.get("/redoc")
     async def redoc() -> HTMLResponse:

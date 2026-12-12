@@ -30,7 +30,7 @@ INVITE_DELAY = timedelta(hours=2)  # attendees are invited 2 h after the Event e
 class Outcome(StrEnum):
     PROCESSED = "PROCESSED"
     DUPLICATE = "DUPLICATE"  # messageId seen before: nothing changed
-    IGNORED = "IGNORED"  # invalid or unknown message: logged and dropped (report §5.1.1)
+    IGNORED = "IGNORED"  # invalid or unknown message: logged, then dead-lettered by the broker
 
 
 async def handle(body: bytes, sessionmaker: async_sessionmaker[AsyncSession]) -> Outcome:

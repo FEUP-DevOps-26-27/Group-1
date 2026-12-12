@@ -107,11 +107,13 @@ def test_service_name_only_is_401(client: TestClient, seed: Seed, tickets: FakeT
     assert tickets.calls == []
 
 
-def test_invalid_user_id_header_is_401(client: TestClient, seed: Seed, tickets: FakeTickets):
+def test_identity_headers_without_a_token_are_401(
+    client: TestClient, seed: Seed, tickets: FakeTickets
+):
     event_id, _ = seed.ended_event()
 
     resp = client.post(
-        URL, json=body(event_id), headers={"X-User-Id": "not-a-uuid", "X-User-Roles": "USER"}
+        URL, json=body(event_id), headers={"X-User-Id": str(uuid4()), "X-User-Roles": "admin"}
     )
 
     assert_problem(resp, 401, "UNAUTHENTICATED")
@@ -294,7 +296,6 @@ def test_order_invalid_body_beats_event_not_ended(client: TestClient, tickets: F
 MISSING = object()
 
 
-@pytest.mark.xfail(reason="400 needs WP2's validation handler", strict=True)
 @pytest.mark.parametrize(
     ("field", "value"),
     [

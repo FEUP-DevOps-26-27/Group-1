@@ -1,11 +1,18 @@
-# Local services for `make local`. `make dev` and production use Neon, G4's broker and G3's Tickets.
+# Local services for `make local`. `make dev` and production use Neon, G4's Gateway and broker,
+# and G3's Tickets. The Gateway and broker stand-ins use the same ports, users and passwords as G4's
+# local platform, so theirs can replace ours with no config change.
 services:
-  # Same version as G4's broker in production (RabbitMQ 3.13 on Amazon MQ).
+  # G4's broker: same version (RabbitMQ 3.13), and the part of G4's setup we use (our user g1-reviews,
+  # G2's user g2-events, the `events` and `g1.dlx` exchanges, our queue limits), from
+  # mocks/broker/definitions.json, a subset of G4's dcn_architecture/local-broker/definitions.json.
   rabbitmq:
     image: rabbitmq:3.13-management
     ports:
       - "5672:5672" # AMQP
-      - "15672:15672" # management UI: http://localhost:15672 (guest / guest)
+      - "15672:15672" # management UI: http://localhost:15672 (dcn_admin / local-dev-password)
+    volumes:
+      - ./mocks/broker/rabbitmq.conf:/etc/rabbitmq/conf.d/90-g1.conf:ro
+      - ./mocks/broker/definitions.json:/etc/rabbitmq/definitions.json:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -37,3 +44,12 @@ services:
       - "8081:8080"
     volumes:
       - ./mocks/tickets:/home/wiremock:ro
+
+  # G4's Gateway, as far as we need it: its public signing keys at /.well-known/jwks.json. They are
+  # a key pair made for this machine by `make token` (git-ignored), which also signs login tokens.
+  gateway:
+    image: wiremock/wiremock:3.13.2
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./mocks/gateway:/home/wiremock:ro

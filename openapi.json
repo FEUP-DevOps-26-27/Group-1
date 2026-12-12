@@ -3,6 +3,7 @@
   "info": {
     "title": "Review & Rating Service",
     "summary": "G1 \u00b7 Reviews and aggregate ratings of Events and Venues",
+    "description": "\nReviews (a 1-5 rating and an optional comment) of ended Events and their Venues, and the\naggregate rating of every Event and Venue. Group 1 of the Event Management system.\n\n**Authentication.** Users reach the reviews through G4's Gateway (`$GATEWAY/reviews...`), which\nforwards their login token unchanged. Writes need it as `Authorization: Bearer <token>`; this\nservice checks its signature against G4's public keys, its issuer, audience and expiry. The user is\nthe token's `sub`, and the `admin` role lets them delete any review and manage the dead-letter\nqueue. `X-User-*` headers are ignored. Reads need no token. Other services may call the reads\ndirectly and name themselves in `X-Service-Name`, which grants nothing.\n\n**Errors.** Every error is an RFC 7807 `application/problem+json` body with `title`, `status`,\n`code` and an optional `detail`. Invalid input is `400 VALIDATION_ERROR`.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -14,38 +15,9 @@
         "summary": "Create Review",
         "description": "Review an ended Event, or its Venue (`target: VENUE`; venueId comes from event.ended).\n\nChecks run in the order of report \u00a75.2.3. The body is validated first (by FastAPI), and\nTickets is only called once every check that uses our own DB has passed.",
         "operationId": "create_review_api_v1_reviews_post",
-        "parameters": [
+        "security": [
           {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
-            }
+            "LoginToken": []
           }
         ],
         "requestBody": {
@@ -74,16 +46,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -96,6 +78,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -106,6 +91,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -115,16 +109,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -137,6 +141,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -147,6 +154,85 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "value": {
+                      "title": "Unauthenticated",
+                      "status": 401,
+                      "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE | TICKETS_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  },
+                  "TICKETS_UNAVAILABLE": {
+                    "value": {
+                      "title": "Tickets unavailable",
+                      "status": 503,
+                      "code": "TICKETS_UNAVAILABLE"
+                    }
+                  }
                 }
               }
             }
@@ -156,16 +242,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -178,6 +274,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -188,6 +287,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "NOT_ATTENDEE": {
+                    "value": {
+                      "title": "Not an attendee",
+                      "status": 403,
+                      "code": "NOT_ATTENDEE"
+                    }
+                  }
                 }
               }
             }
@@ -197,16 +305,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -219,6 +337,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -229,6 +350,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "ALREADY_REVIEWED": {
+                    "value": {
+                      "title": "Already reviewed",
+                      "status": 409,
+                      "code": "ALREADY_REVIEWED"
+                    }
+                  }
                 }
               }
             }
@@ -238,16 +368,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -260,46 +400,8 @@
                           "type": "null"
                         }
                       ],
-                      "title": "Detail"
-                    }
-                  },
-                  "required": [
-                    "title",
-                    "status",
-                    "code"
-                  ],
-                  "title": "Problem",
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "TICKETS_UNAVAILABLE",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "properties": {
-                    "title": {
-                      "title": "Title",
-                      "type": "string"
-                    },
-                    "status": {
-                      "title": "Status",
-                      "type": "integer"
-                    },
-                    "code": {
-                      "title": "Code",
-                      "type": "string"
-                    },
-                    "detail": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
+                      "examples": [
+                        "No review with this id"
                       ],
                       "title": "Detail"
                     }
@@ -311,6 +413,22 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "EVENT_NOT_ENDED": {
+                    "value": {
+                      "title": "Event not ended",
+                      "status": 422,
+                      "code": "EVENT_NOT_ENDED"
+                    }
+                  },
+                  "EVENT_CANCELLED": {
+                    "value": {
+                      "title": "Event cancelled",
+                      "status": 422,
+                      "code": "EVENT_CANCELLED"
+                    }
+                  }
                 }
               }
             }
@@ -322,7 +440,7 @@
           "reviews"
         ],
         "summary": "List Reviews",
-        "description": "List reviews, newest first. Filters are optional and combinable.",
+        "description": "List reviews, newest first. Filters are optional and combinable; none lists every review.\n\nFor example `userId` for a user's reviews, or `eventId` with `target=EVENT` for an Event's.",
         "operationId": "list_reviews_api_v1_reviews_get",
         "parameters": [
           {
@@ -333,7 +451,10 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "format": "uuid"
+                  "format": "uuid",
+                  "examples": [
+                    "4d1e8f0b-2c3a-4b5d-8e9f-0a1b2c3d4e5f"
+                  ]
                 },
                 {
                   "type": "null"
@@ -350,7 +471,10 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "format": "uuid"
+                  "format": "uuid",
+                  "examples": [
+                    "b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+                  ]
                 },
                 {
                   "type": "null"
@@ -367,7 +491,10 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "format": "uuid"
+                  "format": "uuid",
+                  "examples": [
+                    "c3d2e1f0-9a8b-4c7d-8e6f-5a4b3c2d1e0f"
+                  ]
                 },
                 {
                   "type": "null"
@@ -408,12 +535,65 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "VALIDATION_ERROR",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -457,16 +637,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -479,6 +669,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -489,6 +682,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -498,16 +700,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -520,6 +732,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -530,16 +745,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                },
+                "examples": {
+                  "REVIEW_NOT_FOUND": {
+                    "value": {
+                      "title": "Review not found",
+                      "status": 404,
+                      "code": "REVIEW_NOT_FOUND"
+                    }
+                  }
                 }
               }
             }
@@ -553,6 +767,11 @@
         "summary": "Update Review",
         "description": "Edit rating and/or comment. Author only (ADMIN can delete, not edit).\n\n`\"content\": null` removes the comment; an omitted field is left as it is.",
         "operationId": "update_review_api_v1_reviews__reviewId__patch",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "reviewId",
@@ -562,38 +781,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Reviewid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -623,16 +810,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -645,6 +842,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -655,6 +855,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -664,16 +873,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -686,6 +905,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -696,6 +918,78 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "value": {
+                      "title": "Unauthenticated",
+                      "status": 401,
+                      "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
                 }
               }
             }
@@ -705,16 +999,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -727,6 +1031,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -737,6 +1044,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "NOT_AUTHOR": {
+                    "value": {
+                      "title": "Not the author",
+                      "status": 403,
+                      "code": "NOT_AUTHOR"
+                    }
+                  }
                 }
               }
             }
@@ -746,16 +1062,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -768,6 +1094,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -778,16 +1107,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                },
+                "examples": {
+                  "REVIEW_NOT_FOUND": {
+                    "value": {
+                      "title": "Review not found",
+                      "status": 404,
+                      "code": "REVIEW_NOT_FOUND"
+                    }
+                  }
                 }
               }
             }
@@ -801,6 +1129,11 @@
         "summary": "Delete Review",
         "description": "Delete a review. Author or ADMIN (moderation, FR8).",
         "operationId": "delete_review_api_v1_reviews__reviewId__delete",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "reviewId",
@@ -811,59 +1144,37 @@
               "format": "uuid",
               "title": "Reviewid"
             }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
-            }
           }
         ],
         "responses": {
           "204": {
             "description": "Successful Response"
           },
-          "401": {
-            "description": "UNAUTHENTICATED",
+          "400": {
+            "description": "VALIDATION_ERROR",
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -876,6 +1187,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -886,6 +1200,141 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "value": {
+                      "title": "Unauthenticated",
+                      "status": 401,
+                      "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
                 }
               }
             }
@@ -895,16 +1344,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -917,6 +1376,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -927,6 +1389,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "NOT_AUTHOR": {
+                    "value": {
+                      "title": "Not the author",
+                      "status": 403,
+                      "code": "NOT_AUTHOR"
+                    }
+                  }
                 }
               }
             }
@@ -936,16 +1407,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -958,6 +1439,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -968,16 +1452,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                },
+                "examples": {
+                  "REVIEW_NOT_FOUND": {
+                    "value": {
+                      "title": "Review not found",
+                      "status": 404,
+                      "code": "REVIEW_NOT_FOUND"
+                    }
+                  }
                 }
               }
             }
@@ -991,7 +1474,7 @@
           "ratings"
         ],
         "summary": "Get Event Rating",
-        "description": "Aggregate rating of an Event (target = EVENT). Never 404: no reviews gives count 0.",
+        "description": "Aggregate rating of an Event, from the reviews with target EVENT.",
         "operationId": "get_event_rating_api_v1_ratings_events__eventId__get",
         "parameters": [
           {
@@ -1016,12 +1499,65 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "VALIDATION_ERROR",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -1035,7 +1571,7 @@
           "ratings"
         ],
         "summary": "List Venue Ratings",
-        "description": "Ratings of every Venue with at least one review, in one call (for Places, G5).",
+        "description": "Ratings of every Venue with at least one review, in one call.\n\nPlaces (G5) refreshes its copy from this every 5 minutes. A Venue missing from the list has\nno reviews, which also happens when its last review is deleted.",
         "operationId": "list_venue_ratings_api_v1_ratings_venues_get",
         "responses": {
           "200": {
@@ -1061,7 +1597,7 @@
           "ratings"
         ],
         "summary": "Get Venue Rating",
-        "description": "Aggregate rating of a Venue across every Event held there. Never 404.",
+        "description": "Aggregate rating of a Venue, from the reviews with target VENUE, across all its Events.",
         "operationId": "get_venue_rating_api_v1_ratings_venues__venueId__get",
         "parameters": [
           {
@@ -1086,12 +1622,65 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "VALIDATION_ERROR",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -1107,6 +1696,11 @@
         "summary": "List Dead Letters",
         "description": "Messages we gave up on, newest first, one page at a time. By default only those nobody\nhas handled yet.",
         "operationId": "list_dead_letters_api_v1_admin_dead_letters_get",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "status",
@@ -1145,38 +1739,6 @@
               "title": "Offset"
             },
             "description": "Messages to skip"
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
-            }
           }
         ],
         "responses": {
@@ -1199,16 +1761,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1221,6 +1793,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1231,6 +1806,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -1240,16 +1824,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1262,6 +1856,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1272,6 +1869,78 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "value": {
+                      "title": "Unauthenticated",
+                      "status": 401,
+                      "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
                 }
               }
             }
@@ -1281,16 +1950,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1303,6 +1982,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1313,16 +1995,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "title": "Forbidden",
+                      "status": 403,
+                      "code": "FORBIDDEN"
+                    }
+                  }
                 }
               }
             }
@@ -1338,6 +2019,11 @@
         "summary": "Replay Dead Letter",
         "description": "Process the message again, now. On success it is marked resolved.\n\nIf it fails again it stays open, with one more attempt and the new error, and the response is\n`502 REPLAY_FAILED`.",
         "operationId": "replay_dead_letter_api_v1_admin_dead_letters__dlqId__replay_post",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "dlqId",
@@ -1347,38 +2033,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Dlqid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -1398,16 +2052,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1420,6 +2084,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1430,6 +2097,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -1439,16 +2115,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1461,6 +2147,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1471,6 +2160,78 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "value": {
+                      "title": "Unauthenticated",
+                      "status": 401,
+                      "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
                 }
               }
             }
@@ -1480,16 +2241,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1502,6 +2273,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1512,6 +2286,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "title": "Forbidden",
+                      "status": 403,
+                      "code": "FORBIDDEN"
+                    }
+                  }
                 }
               }
             }
@@ -1521,16 +2304,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1543,6 +2336,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1553,6 +2349,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "DEAD_LETTER_NOT_FOUND": {
+                    "value": {
+                      "title": "Dead-letter message not found",
+                      "status": 404,
+                      "code": "DEAD_LETTER_NOT_FOUND"
+                    }
+                  }
                 }
               }
             }
@@ -1562,16 +2367,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1584,6 +2399,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1594,6 +2412,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "ALREADY_RESOLVED": {
+                    "value": {
+                      "title": "Already resolved",
+                      "status": 409,
+                      "code": "ALREADY_RESOLVED"
+                    }
+                  }
                 }
               }
             }
@@ -1603,16 +2430,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1625,6 +2462,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1635,16 +2475,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                },
+                "examples": {
+                  "REPLAY_FAILED": {
+                    "value": {
+                      "title": "Replay failed",
+                      "status": 502,
+                      "code": "REPLAY_FAILED"
+                    }
+                  }
                 }
               }
             }
@@ -1660,6 +2499,11 @@
         "summary": "Discard Dead Letter",
         "description": "Give up on the message for good. It stays in the list as resolved, as an audit trail.",
         "operationId": "discard_dead_letter_api_v1_admin_dead_letters__dlqId__discard_post",
+        "security": [
+          {
+            "LoginToken": []
+          }
+        ],
         "parameters": [
           {
             "name": "dlqId",
@@ -1669,38 +2513,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Dlqid"
-            }
-          },
-          {
-            "name": "X-User-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          },
-          {
-            "name": "X-User-Roles",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Roles"
             }
           }
         ],
@@ -1720,16 +2532,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1742,6 +2564,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1752,6 +2577,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "VALIDATION_ERROR": {
+                    "value": {
+                      "title": "Validation error",
+                      "status": 400,
+                      "code": "VALIDATION_ERROR"
+                    }
+                  }
                 }
               }
             }
@@ -1761,16 +2595,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1783,6 +2627,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1793,6 +2640,78 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "UNAUTHENTICATED": {
+                    "value": {
+                      "title": "Unauthenticated",
+                      "status": 401,
+                      "code": "UNAUTHENTICATED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTH_UNAVAILABLE",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
+                  "properties": {
+                    "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "status": {
+                      "examples": [
+                        404
+                      ],
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
+                      "title": "Code",
+                      "type": "string"
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "examples": [
+                        "No review with this id"
+                      ],
+                      "title": "Detail"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "code"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "title": "Login check unavailable",
+                      "status": 503,
+                      "code": "AUTH_UNAVAILABLE"
+                    }
+                  }
                 }
               }
             }
@@ -1802,16 +2721,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1824,6 +2753,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1834,6 +2766,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "title": "Forbidden",
+                      "status": 403,
+                      "code": "FORBIDDEN"
+                    }
+                  }
                 }
               }
             }
@@ -1843,16 +2784,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1865,6 +2816,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1875,6 +2829,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
+                },
+                "examples": {
+                  "DEAD_LETTER_NOT_FOUND": {
+                    "value": {
+                      "title": "Dead-letter message not found",
+                      "status": 404,
+                      "code": "DEAD_LETTER_NOT_FOUND"
+                    }
+                  }
                 }
               }
             }
@@ -1884,16 +2847,26 @@
             "content": {
               "application/problem+json": {
                 "schema": {
+                  "description": "RFC 7807 problem details, with the report's `code` (\u00a75.2.4).",
                   "properties": {
                     "title": {
+                      "examples": [
+                        "Review not found"
+                      ],
                       "title": "Title",
                       "type": "string"
                     },
                     "status": {
+                      "examples": [
+                        404
+                      ],
                       "title": "Status",
                       "type": "integer"
                     },
                     "code": {
+                      "examples": [
+                        "REVIEW_NOT_FOUND"
+                      ],
                       "title": "Code",
                       "type": "string"
                     },
@@ -1906,6 +2879,9 @@
                           "type": "null"
                         }
                       ],
+                      "examples": [
+                        "No review with this id"
+                      ],
                       "title": "Detail"
                     }
                   },
@@ -1916,16 +2892,15 @@
                   ],
                   "title": "Problem",
                   "type": "object"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                },
+                "examples": {
+                  "ALREADY_RESOLVED": {
+                    "value": {
+                      "title": "Already resolved",
+                      "status": 409,
+                      "code": "ALREADY_RESOLVED"
+                    }
+                  }
                 }
               }
             }
@@ -2096,18 +3071,25 @@
           "average": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "description": "One decimal place",
+                "examples": [
+                  4.3
+                ]
               },
               {
                 "type": "null"
               }
             ],
             "title": "Average",
-            "description": "One decimal place; null when count is 0"
+            "description": "One decimal place; `null` when count is 0"
           },
           "count": {
             "type": "integer",
-            "title": "Count"
+            "title": "Count",
+            "examples": [
+              57
+            ]
           },
           "distribution": {
             "additionalProperties": {
@@ -2115,6 +3097,7 @@
             },
             "type": "object",
             "title": "Distribution",
+            "description": "Reviews per star, always with the keys 1 to 5",
             "examples": [
               {
                 "1": 2,
@@ -2128,12 +3111,19 @@
           "stampedAt": {
             "type": "string",
             "format": "date-time",
-            "title": "Stampedat"
+            "title": "Stampedat",
+            "description": "When the rating was computed",
+            "examples": [
+              "2026-11-16T13:00:00Z"
+            ]
           },
           "eventId": {
             "type": "string",
             "format": "uuid",
-            "title": "Eventid"
+            "title": "Eventid",
+            "examples": [
+              "4d1e8f0b-2c3a-4b5d-8e9f-0a1b2c3d4e5f"
+            ]
           }
         },
         "type": "object",
@@ -2145,19 +3135,6 @@
           "eventId"
         ],
         "title": "EventRating"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "title": "HTTPValidationError"
       },
       "Health": {
         "properties": {
@@ -2193,12 +3170,18 @@
           "reviewId": {
             "type": "string",
             "format": "uuid",
-            "title": "Reviewid"
+            "title": "Reviewid",
+            "examples": [
+              "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+            ]
           },
           "eventId": {
             "type": "string",
             "format": "uuid",
-            "title": "Eventid"
+            "title": "Eventid",
+            "examples": [
+              "4d1e8f0b-2c3a-4b5d-8e9f-0a1b2c3d4e5f"
+            ]
           },
           "target": {
             "$ref": "#/components/schemas/Target"
@@ -2207,27 +3190,44 @@
             "anyOf": [
               {
                 "type": "string",
-                "format": "uuid"
+                "format": "uuid",
+                "examples": [
+                  "b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Venueid"
+            "title": "Venueid",
+            "description": "Set when target is VENUE, from event.ended"
           },
           "userId": {
             "type": "string",
             "format": "uuid",
-            "title": "Userid"
+            "title": "Userid",
+            "description": "Author, taken from the authenticated identity",
+            "examples": [
+              "c3d2e1f0-9a8b-4c7d-8e6f-5a4b3c2d1e0f"
+            ]
           },
           "rating": {
             "type": "integer",
-            "title": "Rating"
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Rating",
+            "examples": [
+              4
+            ]
           },
           "content": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2000,
+                "examples": [
+                  "Great acoustics, easy to get to."
+                ]
               },
               {
                 "type": "null"
@@ -2250,7 +3250,8 @@
                 "type": "null"
               }
             ],
-            "title": "Updatedat"
+            "title": "Updatedat",
+            "description": "`null` if never edited"
           }
         },
         "type": "object",
@@ -2272,7 +3273,10 @@
           "eventId": {
             "type": "string",
             "format": "uuid",
-            "title": "Eventid"
+            "title": "Eventid",
+            "examples": [
+              "4d1e8f0b-2c3a-4b5d-8e9f-0a1b2c3d4e5f"
+            ]
           },
           "target": {
             "$ref": "#/components/schemas/Target"
@@ -2281,13 +3285,19 @@
             "type": "integer",
             "maximum": 5.0,
             "minimum": 1.0,
-            "title": "Rating"
+            "title": "Rating",
+            "examples": [
+              4
+            ]
           },
           "content": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 2000
+                "maxLength": 2000,
+                "examples": [
+                  "Great acoustics, easy to get to."
+                ]
               },
               {
                 "type": "null"
@@ -2311,7 +3321,10 @@
               {
                 "type": "integer",
                 "maximum": 5.0,
-                "minimum": 1.0
+                "minimum": 1.0,
+                "examples": [
+                  4
+                ]
               },
               {
                 "type": "null"
@@ -2323,7 +3336,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 2000
+                "maxLength": 2000,
+                "examples": [
+                  "Great acoustics, easy to get to."
+                ]
               },
               {
                 "type": "null"
@@ -2355,63 +3371,30 @@
         ],
         "title": "Target"
       },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
-          },
-          "msg": {
-            "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
-          }
-        },
-        "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError"
-      },
       "VenueRating": {
         "properties": {
           "average": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "description": "One decimal place",
+                "examples": [
+                  4.3
+                ]
               },
               {
                 "type": "null"
               }
             ],
             "title": "Average",
-            "description": "One decimal place; null when count is 0"
+            "description": "One decimal place; `null` when count is 0"
           },
           "count": {
             "type": "integer",
-            "title": "Count"
+            "title": "Count",
+            "examples": [
+              57
+            ]
           },
           "distribution": {
             "additionalProperties": {
@@ -2419,6 +3402,7 @@
             },
             "type": "object",
             "title": "Distribution",
+            "description": "Reviews per star, always with the keys 1 to 5",
             "examples": [
               {
                 "1": 2,
@@ -2432,12 +3416,19 @@
           "stampedAt": {
             "type": "string",
             "format": "date-time",
-            "title": "Stampedat"
+            "title": "Stampedat",
+            "description": "When the rating was computed",
+            "examples": [
+              "2026-11-16T13:00:00Z"
+            ]
           },
           "venueId": {
             "type": "string",
             "format": "uuid",
-            "title": "Venueid"
+            "title": "Venueid",
+            "examples": [
+              "b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+            ]
           }
         },
         "type": "object",
@@ -2455,20 +3446,35 @@
           "venueId": {
             "type": "string",
             "format": "uuid",
-            "title": "Venueid"
+            "title": "Venueid",
+            "examples": [
+              "b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+            ]
           },
           "average": {
             "type": "number",
-            "title": "Average"
+            "title": "Average",
+            "description": "One decimal place",
+            "examples": [
+              4.3
+            ]
           },
           "count": {
             "type": "integer",
-            "title": "Count"
+            "title": "Count",
+            "description": "At least 1: venues without reviews are left out",
+            "examples": [
+              57
+            ]
           },
           "stampedAt": {
             "type": "string",
             "format": "date-time",
-            "title": "Stampedat"
+            "title": "Stampedat",
+            "description": "When the rating was computed",
+            "examples": [
+              "2026-11-16T13:00:00Z"
+            ]
           }
         },
         "type": "object",
@@ -2480,6 +3486,32 @@
         ],
         "title": "VenueRatingSummary"
       }
+    },
+    "securitySchemes": {
+      "LoginToken": {
+        "type": "http",
+        "description": "The access_token from G4's `POST /users/login`, through the Gateway",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "reviews",
+      "description": "Write, edit, delete and read reviews."
+    },
+    {
+      "name": "ratings",
+      "description": "Aggregate ratings, computed from the reviews."
+    },
+    {
+      "name": "admin",
+      "description": "Dead-letter queue: list, replay or discard (`admin` role only)."
+    },
+    {
+      "name": "ops",
+      "description": "Probes for the orchestrator. Not exposed through the Gateway."
+    }
+  ]
 }

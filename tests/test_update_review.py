@@ -151,7 +151,7 @@ def test_service_name_only_is_401(client: TestClient, seed: Seed):
     assert_problem(resp, 401, "UNAUTHENTICATED")
 
 
-@pytest.mark.parametrize("roles", ["USER", "ADMIN", "USER,ADMIN"])
+@pytest.mark.parametrize("roles", ["client", "admin", "client,admin"])
 def test_only_the_author_can_edit(client: TestClient, db: Engine, seed: Seed, roles: str):
     """§3 and §5.2.3: ADMIN can delete but not edit."""
     event_id, review_id = make_review(seed, uuid4())

@@ -27,8 +27,8 @@ from review_service.models import (
 BASE = "/api/v1/admin/dead-letters"
 ENDPOINTS = [("GET", ""), ("POST", "/{}/replay"), ("POST", "/{}/discard")]
 ADMIN_ID = uuid4()
-ADMIN = user_headers(ADMIN_ID, "ADMIN")
-USER = user_headers(uuid4(), "USER")
+ADMIN = user_headers(ADMIN_ID, "admin")
+USER = user_headers(uuid4(), "client")
 NOW = datetime.now(UTC)
 
 

@@ -1,16 +1,19 @@
 """Shared fixtures and helpers for the endpoint tests (POST now; PATCH and DELETE later)."""
 
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import Engine, create_engine, delete, select
 from sqlalchemy.orm import Session
 
+from review_service.auth import AUDIENCE, signing_keys
 from review_service.clients.tickets import TicketsUnavailable, get_tickets_client
 from review_service.config import settings, sqlalchemy_url
 from review_service.main import app
@@ -21,6 +24,36 @@ from review_service.models import EventStatus, Review, ReviewableEvent, Target
 settings.consumer_enabled = False
 settings.render_external_url = None
 settings.docs_password = None
+
+# A stand-in for G4's Gateway: the tests sign login tokens with their own key, and the API checks
+# them against its public half instead of fetching G4's keys.
+GATEWAY_URL = "https://gateway.test"
+SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+KEY_ID = "test-key"
+settings.gateway_url = GATEWAY_URL
+
+
+class GatewayKeys:
+    def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK:
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(SIGNING_KEY.public_key(), as_dict=True)
+        return jwt.PyJWK({**public, "kid": KEY_ID, "alg": "RS256"})
+
+
+app.dependency_overrides[signing_keys] = GatewayKeys
+
+
+class UnreachableKeys:
+    """G4's keys can't be fetched (the Gateway is down)."""
+
+    def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK:
+        raise jwt.PyJWKClientConnectionError("Fail to fetch data from the url")
+
+
+@pytest.fixture
+def unreachable_keys() -> Iterator[None]:
+    app.dependency_overrides[signing_keys] = UnreachableKeys
+    yield
+    app.dependency_overrides[signing_keys] = GatewayKeys
 
 
 @pytest.fixture(scope="module")
@@ -76,8 +109,10 @@ class Seed:
         event_id: UUID,
         target: Target,
         venue_id: UUID | None = None,
+        *,
         rating: int = 3,
         content: str | None = None,
+        created_at: datetime | None = None,
     ) -> UUID:
         """An existing review, inserted directly."""
         self.event_ids.add(event_id)
@@ -92,7 +127,7 @@ class Seed:
                     venue_id=venue_id,
                     rating=rating,
                     content=content,
-                    created_at=datetime.now(UTC),
+                    created_at=created_at or datetime.now(UTC),
                 )
             )
             session.commit()
@@ -150,9 +185,24 @@ def tickets() -> Iterator[FakeTickets]:
     app.dependency_overrides.pop(get_tickets_client, None)
 
 
-def user_headers(user_id: UUID, roles: str = "USER") -> dict[str, str]:
-    """Identity as forwarded by the Gateway; `roles` is comma-separated, like the token claim."""
-    return {"X-User-Id": str(user_id), "X-User-Roles": roles}
+def login_token(user_id: UUID | str, roles: str = "client", **claims: Any) -> str:
+    """A token like the ones G4's Users service issues. `claims` override or add claims."""
+    now = datetime.now(UTC)
+    payload = {
+        "iss": GATEWAY_URL,
+        "aud": AUDIENCE,
+        "sub": str(user_id),
+        "roles": roles,
+        "iat": now,
+        "exp": now + timedelta(hours=1),
+        **claims,
+    }
+    return jwt.encode(payload, SIGNING_KEY, algorithm="RS256", headers={"kid": KEY_ID})
+
+
+def user_headers(user_id: UUID, roles: str = "client") -> dict[str, str]:
+    """A logged-in user, as the Gateway forwards them; `roles` is comma-separated."""
+    return {"Authorization": f"Bearer {login_token(user_id, roles)}"}
 
 
 def body(
