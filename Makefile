@@ -9,7 +9,7 @@ RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-fi
 NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs where it's deployed))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up down api run consume publish migrate migration downgrade psql \
+.PHONY: help setup dev local up down api run consume publish poison migrate migration downgrade psql \
 	reset-dev test lint format openapi clean
 
 help: ## List targets
@@ -46,6 +46,9 @@ consume: ## Run only the broker consumer (G2's EventCompleted/EventCancelled -> 
 publish: ## Publish a sample G2 message: make publish type=completed|cancelled|invalid [event= place= promoter= msg=]
 	$(RUN) python scripts/publish.py $(or $(type),completed) $(if $(event),--event $(event)) \
 		$(if $(place),--place $(place)) $(if $(msg),--msg $(msg)) $(if $(promoter),--promoter $(promoter))
+
+poison: ## Publish a message the handler always fails on, to watch the retries and the dead-letter queue
+	$(RUN) python scripts/publish.py poison
 
 migrate: ## Apply pending migrations
 	$(RUN) alembic upgrade head

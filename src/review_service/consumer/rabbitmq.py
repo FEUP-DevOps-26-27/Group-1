@@ -26,6 +26,8 @@ PREFETCH = 10  # unacked messages the broker hands us at a time
 REDELIVERY_DELAY = 5.0  # seconds to wait before handing back a message we failed to handle
 
 Handle = Callable[[bytes], Awaitable[object]]
+# WP4: stores a message that failed (message_retries, later dead_letter_messages). See dlq.py.
+OnFailure = Callable[[bytes, Exception], Awaitable[object]]
 
 
 class Delivery(Protocol):
@@ -39,15 +41,31 @@ class Delivery(Protocol):
 
 
 async def process_one(
-    message: Delivery, handle: Handle, redelivery_delay: float = REDELIVERY_DELAY
+    message: Delivery,
+    handle: Handle,
+    redelivery_delay: float = REDELIVERY_DELAY,
+    on_failure: OnFailure | None = None,
 ) -> None:
-    """Handle one delivery and ack it only after `handle` has committed."""
+    """Handle one delivery and ack it only after `handle` has committed.
+
+    If handling fails and `on_failure` is given, the failure is stored for a retry and the message
+    is acked: from then on the retry table owns it, so the broker doesn't redeliver it forever. If
+    storing it fails too (say the database is down), or there is no `on_failure`, the message goes
+    back to the broker, which is the safe fallback.
+    """
     try:
         await handle(message.body)
-    except Exception:
-        log.exception("Failed to handle a message; handing it back to the broker")
-        # WP4 hook: record the failure in message_retries (exponential backoff, dead-letter after
-        # 5 attempts) and ack, instead of requeueing it forever.
+    except Exception as exc:
+        log.exception("Failed to handle a message")
+        if on_failure is not None:
+            try:
+                await on_failure(message.body, exc)
+            except Exception:
+                log.exception("Could not store the failed message")
+            else:
+                await message.ack()
+                return
+        log.warning("Handing the message back to the broker")
         await asyncio.sleep(redelivery_delay)  # don't spin while e.g. the database is down
         await message.nack(requeue=True)
         return
@@ -83,7 +101,13 @@ async def declare(channel: AbstractChannel, exchange_name: str, queue_name: str)
     return queue
 
 
-async def run(url: str, exchange_name: str, queue_name: str, handle: Handle) -> None:
+async def run(
+    url: str,
+    exchange_name: str,
+    queue_name: str,
+    handle: Handle,
+    on_failure: OnFailure | None = None,
+) -> None:
     """Consume forever, one message at a time. Reconnects (and re-declares) if the link drops."""
     connection = await aio_pika.connect_robust(url)
     async with connection:
@@ -98,4 +122,4 @@ async def run(url: str, exchange_name: str, queue_name: str, handle: Handle) -> 
         )
         async with queue.iterator() as deliveries:
             async for delivery in deliveries:
-                await process_one(delivery, handle)
+                await process_one(delivery, handle, on_failure=on_failure)
