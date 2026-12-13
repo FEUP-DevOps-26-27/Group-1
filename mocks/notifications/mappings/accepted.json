@@ -1,0 +1,10 @@
+{
+  "name": "G4 accepts the email (and, being a fake, sends nothing)",
+  "priority": 10,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/notifications",
+    "headers": { "X-Service-Name": { "equalTo": "reviews" } }
+  },
+  "response": { "status": 202 }
+}

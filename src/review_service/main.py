@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from review_service import keepalive, openapi
 from review_service.api import router
+from review_service.clients.notifications import close_notifications_client
 from review_service.clients.tickets import close_tickets_client
 from review_service.consumer import service as consumer
 from review_service.db import engine
@@ -29,6 +30,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         task.cancel()  # a message being handled isn't acked, so the broker delivers it again
     await asyncio.gather(*tasks, return_exceptions=True)
     await close_tickets_client()
+    await close_notifications_client()
     await engine.dispose()
 
 

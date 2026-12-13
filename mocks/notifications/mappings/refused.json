@@ -1,0 +1,10 @@
+{
+  "name": "User ...0503: G4 answers 503, so the email isn't accepted",
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/notifications",
+    "bodyPatterns": [{ "matchesJsonPath": "$[?(@.userId == '00000000-0000-0000-0000-000000000503')]" }]
+  },
+  "response": { "status": 503 }
+}

@@ -45,6 +45,16 @@ services:
     volumes:
       - ./mocks/tickets:/home/wiremock:ro
 
+  # A fake G4 Notifications on :8082, for the review invitations (mocks/notifications/mappings). It
+  # accepts every email except user ...0503's, and sends none: what it received is listed at
+  # http://localhost:8082/__admin/requests.
+  notifications:
+    image: wiremock/wiremock:3.13.2
+    ports:
+      - "8082:8080"
+    volumes:
+      - ./mocks/notifications:/home/wiremock:ro
+
   # G4's Gateway, as far as we need it: its public signing keys at /.well-known/jwks.json. They are
   # a key pair made for this machine by `make token` (git-ignored), which also signs login tokens.
   gateway:

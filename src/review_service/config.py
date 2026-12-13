@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     tickets_url: str | None = None
     tickets_timeout_s: float = 2.0
 
+    # G4 Notifications (report §5.3.2), which emails the review invitations. Locally it points at
+    # the WireMock fake in compose.yaml.
+    notifications_url: str | None = None
+    notifications_timeout_s: float = 5.0
+
     # G4's API Gateway (report §6), which signs the login tokens. The API checks each token against
     # the public keys at {GATEWAY_URL}/.well-known/jwks.json and requires `iss` to be this URL.
     # Unset: requests that need a login answer 503 AUTH_UNAVAILABLE; reads keep working.

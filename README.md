@@ -18,15 +18,15 @@ Both start the API with reload, and the broker consumer runs inside it; Ctrl-C s
 
 `ENV` picks the configuration, `config/$(ENV).env` (committed, no secrets). Every target takes it, e.g. `make psql ENV=local`, `make test ENV=local`.
 
-| `ENV` | Database | Broker, Tickets | Used for |
+| `ENV` | Database | Broker, Tickets, Notifications | Used for |
 |---|---|---|---|
-| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | stand-ins for G4's broker and Gateway, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
+| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | stand-ins for G4's broker and Gateway, and fake Tickets and Notifications (Docker) | manual testing, no Neon or other groups needed |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) and G4's Notifications (`NOTIFICATIONS_URL`, likewise) | trying things against the other groups, CI tests |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
 In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
 
-The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). Asked who attended an Event (for the review invitations), it names the demo user of `make token`.
+The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). Asked who attended an Event (for the review invitations), it names the demo user of `make token`. The fake Notifications (WireMock, on :8082, `mocks/notifications/mappings/`) accepts every email except `...0503`'s (503), and sends none.
 
 ## Logins
 
@@ -79,6 +79,7 @@ Production is one free Render web service: the API, with the broker consumer ins
 | `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com` |
 | `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
 | `TICKETS_URL` | G3's Tickets |
+| `NOTIFICATIONS_URL` | G4's Notifications, which emails the review invitations |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
 
 - **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).
@@ -155,12 +156,13 @@ SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messag
 
 ## Calls to other services (WP5)
 
-We call other services directly, with `X-Service-Name: reviews` (report §5.3). Each has a client in `src/review_service/clients/`, the only place that knows its contract:
+We call two services directly, with `X-Service-Name: reviews` (report §5.3). Each has a client in `src/review_service/clients/`, the only place that knows its contract:
 
 | Client | Call | Used by |
 |---|---|---|
 | `TicketsClient.has_attended` | `GET /api/v1/tickets?eventId=&userId=&status=VALIDATED` (G3): did this user attend? | `POST /reviews` |
 | `TicketsClient.list_attendees` | `GET /api/v1/tickets?eventId=&status=VALIDATED` (G3): who attended? | the invitation job |
+| `NotificationsClient.send_review_invitation` | `POST /api/v1/notifications` (G4): email a user, by userId, an invitation to review an Event | the invitation job |
 
 ## API docs
 
