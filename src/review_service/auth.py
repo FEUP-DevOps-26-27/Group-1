@@ -4,7 +4,8 @@ G4's Gateway forwards the user's token unchanged, as `Authorization: Bearer <JWT
 identity headers, so every service verifies the token itself (G4's integration guide, 11 Dec):
 
 - an RS256 signature, checked with G4's public keys from `{GATEWAY_URL}/.well-known/jwks.json`;
-- `iss` is GATEWAY_URL, `aud` is `dcn-event-platform`, and it hasn't expired (tokens last 1 h);
+- `iss` is GATEWAY_URL (or JWT_ISSUER when set), `aud` is `dcn-event-platform`, and it hasn't
+  expired (tokens last 1 h);
 - the user is `sub` (a UUID); `roles` is comma-separated: `client`, `venue-manager`, `admin`.
 
 Only `admin` matters to us: it lets a user delete any review and manage the dead-letter queue.
@@ -22,7 +23,7 @@ import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from review_service.config import settings
+from review_service.config import settings, token_issuer
 from review_service.errors import ApiError
 from review_service.schemas import Role
 
@@ -86,7 +87,7 @@ def _verify(token: str, keys: SigningKeys) -> dict[str, Any]:
             key,
             algorithms=["RS256"],
             audience=AUDIENCE,
-            issuer=settings.gateway_url,
+            issuer=token_issuer(),
             options={"require": ["exp", "iss", "aud", "sub"]},
         )
     except jwt.PyJWKClientConnectionError:

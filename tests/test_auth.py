@@ -174,3 +174,17 @@ def test_without_a_gateway_url_logins_are_unavailable(monkeypatch: pytest.Monkey
         signing_keys()
 
     assert exc.value.code == "AUTH_UNAVAILABLE"
+
+
+def test_jwt_issuer_overrides_the_expected_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """G4's local platform: keys from http://gateway:8080, tokens with iss=http://localhost:8080."""
+    monkeypatch.setattr(settings, "jwt_issuer", "http://localhost:8080")
+    user_id = uuid4()
+
+    assert identify(login_token(user_id, iss="http://localhost:8080")).user_id == user_id
+    assert rejection(login_token(user_id)).code == "UNAUTHENTICATED"  # iss=GATEWAY_URL no longer
+
+
+def test_without_jwt_issuer_the_issuer_is_the_gateway_url() -> None:
+    assert settings.jwt_issuer is None
+    assert identify(login_token(uuid4(), iss=settings.gateway_url)).role is Role.USER

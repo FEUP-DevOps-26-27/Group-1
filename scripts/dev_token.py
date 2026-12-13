@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from review_service.auth import AUDIENCE
-from review_service.config import settings
+from review_service.config import settings, token_issuer
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY_FILE = ROOT / ".local" / "gateway-key.pem"
@@ -57,7 +57,7 @@ def mint(user_id: UUID = DEMO_USER, roles: str = "client") -> str:
     """A token with the claims G4's tokens carry, valid for 1 hour."""
     now = datetime.now(UTC)
     claims = {
-        "iss": settings.gateway_url,
+        "iss": token_issuer(),
         "aud": AUDIENCE,
         "sub": str(user_id),
         "roles": roles,
