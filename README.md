@@ -26,7 +26,7 @@ Both start the API with reload, and the broker consumer runs inside it; Ctrl-C s
 
 In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
 
-The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503).
+The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). Asked who attended an Event (for the review invitations), it names the demo user of `make token`.
 
 ## Logins
 
@@ -152,6 +152,15 @@ A user without the `admin` role gets `403 FORBIDDEN`. To see the retries and dea
 SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
 SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messages ORDER BY dead_at DESC;
 ```
+
+## Calls to other services (WP5)
+
+We call other services directly, with `X-Service-Name: reviews` (report §5.3). Each has a client in `src/review_service/clients/`, the only place that knows its contract:
+
+| Client | Call | Used by |
+|---|---|---|
+| `TicketsClient.has_attended` | `GET /api/v1/tickets?eventId=&userId=&status=VALIDATED` (G3): did this user attend? | `POST /reviews` |
+| `TicketsClient.list_attendees` | `GET /api/v1/tickets?eventId=&status=VALIDATED` (G3): who attended? | the invitation job |
 
 ## API docs
 
