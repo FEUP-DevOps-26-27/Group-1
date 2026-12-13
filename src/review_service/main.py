@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from review_service import keepalive, openapi
+from review_service import invitations, keepalive, openapi
 from review_service.api import router
 from review_service.clients.notifications import close_notifications_client
 from review_service.clients.tickets import close_tickets_client
@@ -22,12 +22,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
     )
-    # Background tasks of the API process: the broker consumer with WP4's retry loop and, on
-    # Render, the keep-alive.
-    tasks = [*consumer.start(), *keepalive.start()]
+    # Background tasks of the API process: the broker consumer with WP4's retry loop, WP5's review
+    # invitations and, on Render, the keep-alive.
+    tasks = [*consumer.start(), *invitations.start(), *keepalive.start()]
     yield
     for task in tasks:
-        task.cancel()  # a message being handled isn't acked, so the broker delivers it again
+        # A message being handled isn't acked, so the broker delivers it again; an invitation
+        # being sent is rolled back, so it stays PENDING for the next run.
+        task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
     await close_tickets_client()
     await close_notifications_client()

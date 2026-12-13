@@ -1,5 +1,5 @@
 {
-  "name": "User ...0503: G4 answers 503, so the email isn't accepted",
+  "name": "User ...0503: G4 answers 503, so the invitation is tried on the next 2 runs, then FAILED",
   "priority": 1,
   "request": {
     "method": "POST",

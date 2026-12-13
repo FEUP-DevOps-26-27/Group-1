@@ -1,5 +1,5 @@
 {
-  "name": "Who attended an Event (review invitations): the demo user of `make token`",
+  "name": "Who attended an Event (review invitations): the demo user of `make token`, and user ...0503, whom the fake G4 refuses to email",
   "priority": 5,
   "request": {
     "method": "GET",
@@ -13,7 +13,7 @@
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
-    "body": "[{\"ticketId\": \"{{randomValue type='UUID'}}\", \"eventId\": \"{{request.query.eventId}}\", \"userId\": \"6b0f6a5e-2c1d-4e8b-9a37-5d2f1c0b7e41\", \"status\": \"VALIDATED\", \"validatedAt\": \"{{now}}\"}]",
+    "body": "[{\"ticketId\": \"{{randomValue type='UUID'}}\", \"eventId\": \"{{request.query.eventId}}\", \"userId\": \"6b0f6a5e-2c1d-4e8b-9a37-5d2f1c0b7e41\", \"status\": \"VALIDATED\", \"validatedAt\": \"{{now}}\"}, {\"ticketId\": \"{{randomValue type='UUID'}}\", \"eventId\": \"{{request.query.eventId}}\", \"userId\": \"00000000-0000-0000-0000-000000000503\", \"status\": \"VALIDATED\", \"validatedAt\": \"{{now}}\"}]",
     "transformers": ["response-template"]
   }
 }

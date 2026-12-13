@@ -31,9 +31,13 @@ class EventStatus(StrEnum):
 
 
 class InvitationStatus(StrEnum):
-    PENDING = "PENDING"
-    SENT = "SENT"
-    SKIPPED = "SKIPPED"
+    """What happened to one invitation (invitations.py). The column is a plain VARCHAR(10), with
+    no CHECK constraint, so FAILED needed no migration."""
+
+    PENDING = "PENDING"  # to send, or to try again
+    SENT = "SENT"  # G4 accepted the email
+    SKIPPED = "SKIPPED"  # not sent: the attendee reviewed first, or the Event was cancelled
+    FAILED = "FAILED"  # G4 didn't accept it in 3 attempts: given up
 
 
 class DeadLetterReason(StrEnum):
@@ -97,14 +101,14 @@ class ReviewableEvent(Base):
 
 
 class ReviewInvitation(Base):
-    """One row per invited attendee."""
+    """One row per invited attendee: the primary key means at most one email per user per Event."""
 
     __tablename__ = "review_invitations"
 
     event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     status: Mapped[InvitationStatus] = mapped_column(varchar(InvitationStatus, 10))
-    attempts: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default="0")  # requests sent to G4
     sent_at: Mapped[datetime | None]
 
 

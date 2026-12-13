@@ -26,7 +26,7 @@ Both start the API with reload, and the broker consumer runs inside it; Ctrl-C s
 
 In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
 
-The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). Asked who attended an Event (for the review invitations), it names the demo user of `make token`. The fake Notifications (WireMock, on :8082, `mocks/notifications/mappings/`) accepts every email except `...0503`'s (503), and sends none.
+The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503). Asked who attended an Event (for the review invitations), it names two users: the demo user of `make token` and `...0503`. The fake Notifications (WireMock, on :8082, `mocks/notifications/mappings/`) accepts every email except `...0503`'s (503), and sends none.
 
 ## Logins
 
@@ -80,6 +80,7 @@ Production is one free Render web service: the API, with the broker consumer ins
 | `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
 | `TICKETS_URL` | G3's Tickets |
 | `NOTIFICATIONS_URL` | G4's Notifications, which emails the review invitations |
+| `FRONTEND_URL` | the frontend, for the link in the invitation emails |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
 
 - **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).
@@ -154,7 +155,7 @@ SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
 SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messages ORDER BY dead_at DESC;
 ```
 
-## Calls to other services (WP5)
+## Tickets, Notifications and review invitations (WP5)
 
 We call two services directly, with `X-Service-Name: reviews` (report §5.3). Each has a client in `src/review_service/clients/`, the only place that knows its contract:
 
@@ -170,6 +171,32 @@ We call two services directly, with `X-Service-Name: reviews` (report §5.3). Ea
 - **Circuit breaker** (`clients/breaker.py`). After `CIRCUIT_FAILURE_THRESHOLD` (5) failures in a row (timeouts, connection errors, 5xx), the client stops calling the service for `CIRCUIT_RESET_S` (30 s) and fails at once. Then it lets one trial call through: if that works the circuit closes, otherwise it stays open for another 30 s. A 4xx doesn't count, because the service is up. While Tickets' circuit is open, `POST /reviews` answers `503 TICKETS_UNAVAILABLE` at once. Each client has one breaker, shared by the API and the job, in memory.
 
 To watch it, run `make demo-breaker` while `make local` runs. It slows the fake Tickets down past the 2 s deadline and creates reviews: the first 5 wait 2 s and answer 503, then the circuit is open and the next ones answer 503 at once, without calling Tickets. Once Tickets is fast again and 30 s have passed, one trial call goes through and the circuit closes (201). The API logs each change (`Tickets circuit opened`, `Tickets circuit closed`). For a shorter wait, give both the same setting: `CIRCUIT_RESET_S=10 make local` and `CIRCUIT_RESET_S=10 make demo-breaker`.
+
+**The invitation job** (`invitations.py`) runs inside the API, like the consumer: once at startup, then every `INVITATIONS_INTERVAL_S` (10 min). Each run (report Flow C):
+
+1. Finds the ENDED Events whose `invite_after` (2 h after they ended) has passed and whose `invites_done` is false. Cancelled Events are never picked up.
+2. Asks Tickets who attended each one, inserts a `PENDING` row in `review_invitations` per attendee (not the promoter), and sets `invites_done`, all in one transaction. If Tickets doesn't answer, the Event is tried again on the next run.
+3. Asks G4 to email each `PENDING` invitation, with a link to `{FRONTEND_URL}/events/{eventId}/review`, and marks it `SENT`. An attendee who has reviewed the Event (or its Venue) by then is `SKIPPED`, and so is everyone if the Event was cancelled since.
+
+If G4 doesn't accept an email, the invitation stays `PENDING` with one more `attempts` and is retried on the next run. After 3 attempts it is `FAILED`. While G4's circuit is open nothing is sent and no attempt is counted: the run stops, and the next one carries on.
+
+Each attendee gets one email per Event. The primary key `(event_id, user_id)` stops an attendee being inserted twice. Each invitation is also locked while it is sent (`SKIP LOCKED`), so two instances can't send the same one. If we crash after G4 accepted an email but before marking it `SENT`, the next run sends it again with the same `Idempotency-Key` header, which G4 can use to drop the repeat. The job needs `TICKETS_URL` and `NOTIFICATIONS_URL`. Without them it logs an error and doesn't start, and the API is unaffected. `INVITATIONS_ENABLED=false` keeps it out of the API.
+
+To watch it locally, start the API with a short interval and make an ended Event due at once:
+
+```sh
+INVITATIONS_INTERVAL_S=10 make local                   # terminal 1
+make publish ENV=local type=completed                  # terminal 2: an Event ends (invited in 2 h...)
+make psql ENV=local                                    # ...so bring that forward:
+```
+
+```sql
+UPDATE reviewable_events SET invite_after = now() WHERE NOT invites_done AND status = 'ENDED';
+-- within 10 s: the demo user SENT; ...0503 PENDING, then FAILED after 3 attempts
+SELECT user_id, status, attempts, sent_at FROM review_invitations;
+```
+
+What the fake G4 received is at http://localhost:8082/__admin/requests.
 
 ## API docs
 

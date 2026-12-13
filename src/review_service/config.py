@@ -11,12 +11,13 @@ class Settings(BaseSettings):
     database_url_unpooled: str  # direct connection, used by migrations
 
     # G3 Tickets (report §5.3.1). Unset: creating a review answers 503 TICKETS_UNAVAILABLE and logs
-    # an error; reading keeps working. Locally it points at the WireMock fake in compose.yaml.
+    # an error, and no review invitations are sent; reading keeps working. Locally it points at
+    # the WireMock fake in compose.yaml.
     tickets_url: str | None = None
     tickets_timeout_s: float = Field(2.0, gt=0)  # for the whole request
 
-    # G4 Notifications (report §5.3.2), which emails the review invitations. Locally it points at
-    # the WireMock fake in compose.yaml.
+    # G4 Notifications (report §5.3.2), which emails the review invitations. Unset: the invitation
+    # job doesn't start (it logs an error). Locally it points at the WireMock fake in compose.yaml.
     notifications_url: str | None = None
     notifications_timeout_s: float = Field(5.0, gt=0)  # for the whole request
 
@@ -25,6 +26,14 @@ class Settings(BaseSettings):
     # lets one trial call through (clients/breaker.py).
     circuit_failure_threshold: int = Field(5, ge=1)
     circuit_reset_s: float = Field(30.0, gt=0)
+
+    # The review invitation job (invitations.py), a task of the API process like the consumer. Every
+    # INVITATIONS_INTERVAL_S it invites the attendees of the Events that ended 2 h ago. The emails
+    # link to {FRONTEND_URL}/events/{eventId}/review; unset, they carry no link. The tests switch
+    # the job off.
+    invitations_enabled: bool = True
+    invitations_interval_s: float = Field(600.0, gt=0)
+    frontend_url: str | None = None
 
     # G4's API Gateway (report §6), which signs the login tokens. The API checks each token against
     # the public keys at {GATEWAY_URL}/.well-known/jwks.json and requires `iss` to be this URL.
