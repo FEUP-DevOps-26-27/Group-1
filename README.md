@@ -9,10 +9,24 @@ Requires [uv](https://docs.astral.sh/uv/), Docker (e.g. `colima start`) and, for
 ```sh
 make local    # everything on this machine, with fakes: http://127.0.0.1:8000/docs
 make dev      # on this machine, against Neon dev and the real services (first: `neon login`, `make setup`)
-make down     # stop the Docker services
+make down     # stop the Docker services (their data is kept)
 ```
 
 Both start the API with reload, and the broker consumer runs inside it; Ctrl-C stops both. Run `make` to list every target.
+
+### The whole subsystem in Docker
+
+From a fresh clone, with only Docker installed (no uv, no `.env`: every value is a local one in `compose.yaml`):
+
+```sh
+docker compose up -d --build    # or `make stack`, which also waits until everything is healthy
+```
+
+That builds the API image from the `Dockerfile` and starts, in order: Postgres and RabbitMQ (G4's broker stand-in), the fake Tickets and the Gateway stand-in, `gateway-keys` (makes the Gateway's key pair once, see [Logins](#logins)), `migrate` (applies the Alembic migrations, then exits), and the `api` on http://localhost:8000/docs, with the broker consumer inside, once the migrations succeeded. `docker compose ps` shows them; `api`, `postgres` and `rabbitmq` report `healthy`.
+
+Postgres and RabbitMQ keep their data in the named volumes `postgres-data` and `rabbitmq-data`, so `docker compose down` (`make down`) and `up` again find the same reviews, events and queues. `docker compose down --volumes` (`make reset-local`) deletes them.
+
+The API container knows the Gateway as `http://gateway:8080`, so its tokens are signed for that issuer: `make token docker=1`. `make local` and the API container both use :8000, so run one at a time (`make up` starts only the infrastructure).
 
 ## Environments
 
@@ -20,7 +34,7 @@ Both start the API with reload, and the broker consumer runs inside it; Ctrl-C s
 
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
-| `local` | Postgres in Docker, migrated by `make local` / `make up`, thrown away by `make down` | stand-ins for G4's broker and Gateway, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
+| `local` | Postgres in Docker, migrated by `make local` / `make up`, kept in a volume across `make down` (`make reset-local` deletes it) | stand-ins for G4's broker and Gateway, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
 | `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
