@@ -1,4 +1,4 @@
-# Every merge into main: run the tests, migrate the databases, then deploy that commit to Render.
+# Every merge into main: run CI (test.yml), migrate the databases, then deploy that commit to Render.
 # Each step runs only if the one before passed, so a red build never reaches production, and
 # production's database is migrated before the new code starts.
 #

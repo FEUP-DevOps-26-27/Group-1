@@ -2,9 +2,8 @@
 # main, once the tests pass and before the new code is deployed.
 # Re-running is safe: `alembic upgrade head` does nothing when a database is already up to date.
 #
-# Secrets DATABASE_URL and DATABASE_URL_UNPOOLED: the repository's are the dev database's (the
-# tests use them too), and the `production` environment overrides them with production's. See the
-# README.
+# Secrets DATABASE_URL and DATABASE_URL_UNPOOLED: the repository's are the dev database's, and the
+# `production` environment overrides them with production's. See the README.
 name: Migrate databases
 
 on:

@@ -35,7 +35,7 @@ The API container knows the Gateway as `http://gateway:8080`, so its tokens are 
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
 | `local` | Postgres in Docker, migrated by `make local` / `make up`, kept in a volume across `make down` (`make reset-local` deletes it) | stand-ins for G4's broker and Gateway, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups, CI tests |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
 In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
@@ -103,7 +103,7 @@ Production is one free Render web service: the API, with the broker consumer ins
 
 Every merge into `main` runs `.github/workflows/deploy.yml`, one step after the other, each only if the previous one passed:
 
-1. **Tests** (`test.yml`).
+1. **CI** (`test.yml`): lint, tests with coverage, the Docker image and stack, the secret scan.
 2. **Migrations** (`migrate.yml`) on the `production` and `dev` databases.
 3. **Deploy:** it calls Render's deploy hook with the commit (`ref`), so Render deploys exactly that commit. Render answers at once and builds in the background, so follow the build in the service's Events on Render.
 
@@ -113,13 +113,22 @@ A red build never reaches production, and production's database is migrated befo
 
 `.github/workflows/migrate.yml` runs `alembic upgrade head` on the `production` and `dev` databases, after the tests of every merge into `main` (and by hand from the Actions tab). Re-running is safe: a database that is already up to date is left alone. A failure on `dev` doesn't fail the run, because `dev` is often ahead of `main` (we migrate it from feature branches). Migrations reach production before the new code does, so keep them backwards compatible: the old code keeps running on the new schema until the deploy finishes (add columns as nullable, drop things in a later PR).
 
-## Tests on pull requests
+## CI
 
-`.github/workflows/test.yml` runs `pytest` on every pull request to `main`, and again after each merge, as the first step of the Deploy workflow. Like `make test`, it uses the Neon dev database, so a PR that adds a migration needs it applied to dev first (`make migrate`).
+`.github/workflows/test.yml` runs on every push to any branch and on every pull request, and again after each merge into `main`, as the first step of the Deploy workflow. Its four jobs run in parallel and need no secrets:
+
+| Job | What it checks |
+|---|---|
+| Lint | `ruff check` and `ruff format --check` (`make lint`) |
+| Tests and coverage | `alembic upgrade head` on an empty Postgres 18 service container, then `pytest` with coverage of `review_service`; under 50% fails the job (`make coverage` locally). `coverage.xml` and `junit.xml` are kept as the run's artifacts |
+| Docker | builds the `Dockerfile`'s image, starts the whole `compose.yaml` stack and checks the API answers `/health` |
+| Secret scan | gitleaks over the whole git history |
+
+Because the tests get their own empty database, a PR that adds a migration no longer needs it applied to Neon dev first: CI applies every migration from scratch.
 
 ## CI setup (once, needs admin on the repo)
 
-The tests and migrations read `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. The repository secrets hold the dev database's (used by the tests and the dev migration), and the `production` environment overrides them with production's. The deploy reads `RENDER_DEPLOY_HOOK_URL` from the `production` environment: the deploy hook in the service's Settings on Render.
+The migrations read `DATABASE_URL` and `DATABASE_URL_UNPOOLED` (the tests don't: CI gives them their own Postgres). The repository secrets hold the dev database's (used by the dev migration), and the `production` environment overrides them with production's. The deploy reads `RENDER_DEPLOY_HOOK_URL` from the `production` environment: the deploy hook in the service's Settings on Render.
 
 ```sh
 gh secret set -f .env.dev                    # repository secrets: dev
