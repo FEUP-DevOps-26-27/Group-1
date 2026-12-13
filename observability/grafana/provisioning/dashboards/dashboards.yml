@@ -1,0 +1,11 @@
+# Loads every dashboard JSON in observability/grafana/dashboards/ (mounted read-only).
+apiVersion: 1
+
+providers:
+  - name: G1 Review & Rating
+    folder: G1
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

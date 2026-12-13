@@ -7,8 +7,13 @@
 # and broker stand-ins use the same ports, users and passwords as G4's local platform, so theirs can
 # replace ours with no config change.
 #
-# Postgres and RabbitMQ keep their data in named volumes, so it survives `docker compose down`
-# (`make down`); `docker compose down --volumes` (`make reset-local`) throws it away.
+# Observability (WP6): Prometheus scrapes the API's /metrics (http://localhost:9090), Grafana shows
+# the dashboard from observability/grafana/ (http://localhost:3000), and Jaeger receives the API's
+# traces over OTLP (http://localhost:16686).
+#
+# Postgres, RabbitMQ, Prometheus and Grafana keep their data in named volumes, so it survives
+# `docker compose down` (`make down`); `docker compose down --volumes` (`make reset-local`) throws it
+# away.
 
 # The API's settings inside the compose network (src/review_service/config.py). config/local.env has
 # the same values for the API on the host, with localhost instead of the service names.
@@ -18,6 +23,7 @@ x-app-env: &app-env
   BROKER_URL: amqp://g1-reviews:local-g1-reviews-password@rabbitmq:5672/
   GATEWAY_URL: http://gateway:8080
   TICKETS_URL: http://tickets:8080
+  OTEL_SERVICE_NAME: review-service
 
 services:
   # G4's broker: same version (RabbitMQ 3.13), and the part of G4's setup we use (our user g1-reviews,
@@ -114,6 +120,8 @@ services:
     environment:
       <<: *app-env
       CONSUMER_ENABLED: "true"
+      # Traces go to Jaeger over OTLP/HTTP (observability/tracing.py).
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -128,7 +136,65 @@ services:
         condition: service_started
       gateway-keys:
         condition: service_completed_successfully
+      jaeger:
+        condition: service_started
+
+  # Scrapes the API's /metrics every 5 s (observability/prometheus/prometheus.yml). Keeps 7 days.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # The dashboard "G1 Review & Rating Service" (request rate, error rate, p95 latency, broker),
+  # provisioned from observability/grafana/, with Prometheus and Jaeger as data sources. Open to
+  # viewers without a login; admin / $GRAFANA_ADMIN_PASSWORD (default `admin`) to edit.
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/review-service.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Jaeger (all-in-one, traces kept in memory): receives OTLP on 4318 (HTTP) and 4317 (gRPC), UI
+  # on :16686. `make local` can send to it too: OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318.
+  jaeger:
+    image: jaegertracing/jaeger:2.9.0
+    ports:
+      - "16686:16686" # UI
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
 
 volumes:
   postgres-data:
   rabbitmq-data:
+  prometheus-data:
+  grafana-data:
