@@ -1,26 +1,24 @@
 import asyncio
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from review_service import keepalive, openapi
+from review_service import keepalive, observability, openapi
 from review_service.api import router
 from review_service.clients.tickets import close_tickets_client
+from review_service.config import settings
 from review_service.consumer import service as consumer
 from review_service.db import engine
 from review_service.docs import add_docs
 from review_service.errors import install_error_handlers
 
+# Before uvicorn logs anything more: it has set up its own logging by the time it imports us.
+observability.configure_logging(settings.log_format, settings.log_level)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    # Our own INFO lines (the consumer's PROCESSED/DUPLICATE/IGNORED) next to uvicorn's, until
-    # WP6's JSON logs replace this. A no-op if logging is already set up (e.g. by pytest).
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
-    )
     # Background tasks of the API process: the broker consumer with WP4's retry loop and, on
     # Render, the keep-alive.
     tasks = [*consumer.start(), *keepalive.start()]
@@ -30,6 +28,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await asyncio.gather(*tasks, return_exceptions=True)
     await close_tickets_client()
     await engine.dispose()
+    observability.shutdown_tracing()
 
 
 app = FastAPI(
@@ -49,3 +48,5 @@ app.include_router(router)
 add_docs(app)
 install_error_handlers(app)
 openapi.use_problem_responses(app)
+observability.install(app)
+observability.configure_tracing(app, engine)

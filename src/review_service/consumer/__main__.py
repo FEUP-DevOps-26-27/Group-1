@@ -13,6 +13,7 @@ from contextlib import suppress
 from review_service import dlq
 from review_service.config import settings
 from review_service.consumer import service
+from review_service.observability import configure_logging
 
 log = logging.getLogger("review_service.consumer")
 
@@ -36,9 +37,7 @@ async def consume(broker_url: str) -> None:
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
-    )
+    configure_logging(settings.log_format, settings.log_level)
     if not settings.broker_url:
         log.error(service.BROKER_URL_MISSING)
         return 0
