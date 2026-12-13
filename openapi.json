@@ -2914,7 +2914,7 @@
           "ops"
         ],
         "summary": "Health",
-        "description": "Liveness/readiness probe for the orchestrator. Not exposed through the Gateway.",
+        "description": "Liveness/readiness probe for the orchestrator. Not exposed through the Gateway.\n\n`status` follows the database only: without the broker the API still serves every request\n(the consumer reconnects by itself), so a broker outage shows as `checks.broker: DOWN` with a\n200, and doesn't get the instance restarted. `broker` is there only when this process runs\nthe consumer.",
         "operationId": "health_health_get",
         "responses": {
           "200": {

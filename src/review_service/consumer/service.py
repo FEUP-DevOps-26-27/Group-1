@@ -18,6 +18,7 @@ from review_service import dlq
 from review_service.config import settings
 from review_service.consumer import handler, rabbitmq
 from review_service.db import SessionLocal
+from review_service.observability.metrics import BROKER_MESSAGES, track_broker
 
 log = logging.getLogger("review_service.consumer")
 
@@ -26,8 +27,24 @@ handle = partial(handler.handle, sessionmaker=SessionLocal)  # also what the ret
 
 async def consume(body: bytes) -> None:
     """`handle`, for a message from the broker: an invalid one goes to our dead-letter queue."""
-    if await handle(body) is handler.Outcome.IGNORED:
+    try:
+        outcome = await handle(body)
+    except Exception:
+        BROKER_MESSAGES.labels("FAILED").inc()
+        raise
+    BROKER_MESSAGES.labels(outcome.value).inc()
+    if outcome is handler.Outcome.IGNORED:
         raise rabbitmq.Unprocessable("invalid message")
+
+
+def broker_status() -> str | None:
+    """For /health: UP or DOWN while this process runs a consumer, None if it runs none."""
+    if not (settings.consumer_enabled and settings.broker_url):
+        return None
+    return "UP" if rabbitmq.is_connected() else "DOWN"
+
+
+track_broker(rabbitmq.is_connected)
 
 
 RESTART_DELAY = 10.0  # seconds to wait before starting a consumer that stopped

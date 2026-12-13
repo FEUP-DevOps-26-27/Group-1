@@ -4,7 +4,7 @@
 #   lint     ruff check and ruff format --check (like `make lint`)
 #   test     the migrations on an empty Postgres, then pytest with coverage; under 50% fails
 #   docker   builds the Dockerfile's image, then starts the whole compose.yaml stack and checks the
-#            API answers /health (what `docker compose up` does on a fresh clone)
+#            API answers /health and Prometheus scrapes its /metrics (as on a fresh clone)
 #   secrets  gitleaks over the whole git history
 #
 # No secrets needed: the tests use a Postgres service container, not Neon, and the external
@@ -100,11 +100,20 @@ jobs:
         run: env UID="$(id -u)" GID="$(id -g)" docker compose up -d --wait --wait-timeout 180
       - name: The API answers /health
         run: curl --fail-with-body --silent --show-error http://localhost:8000/health
+      - name: The API exposes /metrics and Prometheus scrapes it
+        run: |
+          curl --fail --silent --show-error http://localhost:8000/metrics | grep -E '^http_requests_total\{'
+          for _ in $(seq 1 12); do
+            up=$(curl --silent http://localhost:9090/api/v1/query --data-urlencode 'query=up{job="review-service"}' | jq -r '.data.result[0].value[1] // "0"')
+            [ "$up" = "1" ] && echo "Prometheus target is up" && exit 0
+            sleep 5
+          done
+          echo "::error::Prometheus can't scrape the API" && exit 1
       - name: Show the services and the API's logs
         if: always()
         run: |
           docker compose ps -a
-          docker compose logs api migrate
+          docker compose logs api migrate prometheus
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes

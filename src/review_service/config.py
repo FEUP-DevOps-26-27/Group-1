@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings
 from sqlalchemy import URL, make_url
@@ -40,6 +42,12 @@ class Settings(BaseSettings):
     # credentials (HTTP Basic); without it (local, dev) they are open.
     docs_username: str = "docs"
     docs_password: str | None = None
+
+    # Logs (observability/logs.py): `json` (one object per line, with request_id and trace_id) or
+    # `text` for reading on a terminal; and the level. Tracing uses the standard OTEL_* variables
+    # (observability/tracing.py), read by OpenTelemetry itself.
+    log_format: Literal["json", "text"] = "json"
+    log_level: str = "INFO"
 
     # Retries of messages the consumer failed to handle (dlq.py). The defaults are the ones in the
     # report. Use a small delay (RETRY_BASE_DELAY_S=2) to watch the whole cycle in a demo.

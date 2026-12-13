@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 import aio_pika
-from aio_pika.abc import AbstractChannel, AbstractQueue
+from aio_pika.abc import AbstractChannel, AbstractQueue, AbstractRobustConnection
 from aio_pika.exceptions import ChannelNotFoundEntity, ChannelPreconditionFailed
 from aiormq.exceptions import ChannelAccessRefused
 
@@ -132,6 +132,15 @@ async def declare(channel: AbstractChannel, exchange_name: str, queue_name: str)
     return queue
 
 
+# The consumer's connection while `run` is running, for /health and the metrics. A robust
+# connection reconnects by itself; `connected` is set only while it is up.
+current_connection: AbstractRobustConnection | None = None
+
+
+def is_connected() -> bool:
+    return current_connection is not None and current_connection.connected.is_set()
+
+
 async def run(
     url: str,
     exchange_name: str,
@@ -140,7 +149,9 @@ async def run(
     on_failure: OnFailure | None = None,
 ) -> None:
     """Consume forever, one message at a time. Reconnects (and re-declares) if the link drops."""
+    global current_connection
     connection = await aio_pika.connect_robust(url)
+    current_connection = connection
     async with connection:
         channel = await connection.channel()
         await channel.set_qos(prefetch_count=PREFETCH)
