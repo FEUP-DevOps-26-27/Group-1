@@ -1,26 +1,47 @@
-# Local services for `make local`. `make dev` and production use Neon, G4's Gateway and broker,
-# and G3's Tickets. The Gateway and broker stand-ins use the same ports, users and passwords as G4's
-# local platform, so theirs can replace ours with no config change.
+# The whole subsystem on one machine: `docker compose up -d --build` (or `make stack`) starts the
+# API (with the broker consumer inside) on :8000, after migrating its Postgres, next to stand-ins for
+# the other groups' services. No .env is needed: every value below is a local, non-secret one.
+#
+# `make local` starts only the infrastructure (`make up`) and runs the API on the host with reload
+# instead. `make dev` and production use Neon, G4's Gateway and broker, and G3's Tickets. The Gateway
+# and broker stand-ins use the same ports, users and passwords as G4's local platform, so theirs can
+# replace ours with no config change.
+#
+# Postgres and RabbitMQ keep their data in named volumes, so it survives `docker compose down`
+# (`make down`); `docker compose down --volumes` (`make reset-local`) throws it away.
+
+# The API's settings inside the compose network (src/review_service/config.py). config/local.env has
+# the same values for the API on the host, with localhost instead of the service names.
+x-app-env: &app-env
+  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/reviews
+  DATABASE_URL_UNPOOLED: postgresql://postgres:postgres@postgres:5432/reviews
+  BROKER_URL: amqp://g1-reviews:local-g1-reviews-password@rabbitmq:5672/
+  GATEWAY_URL: http://gateway:8080
+  TICKETS_URL: http://tickets:8080
+
 services:
   # G4's broker: same version (RabbitMQ 3.13), and the part of G4's setup we use (our user g1-reviews,
   # G2's user g2-events, the `events` and `g1.dlx` exchanges, our queue limits), from
   # mocks/broker/definitions.json, a subset of G4's dcn_architecture/local-broker/definitions.json.
   rabbitmq:
     image: rabbitmq:3.13-management
+    # RabbitMQ keeps its data per node name (rabbit@<hostname>): a fixed hostname finds the same
+    # queues and messages in the volume after a restart.
+    hostname: rabbitmq
     ports:
       - "5672:5672" # AMQP
       - "15672:15672" # management UI: http://localhost:15672 (dcn_admin / local-dev-password)
     volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
       - ./mocks/broker/rabbitmq.conf:/etc/rabbitmq/conf.d/90-g1.conf:ro
       - ./mocks/broker/definitions.json:/etc/rabbitmq/definitions.json:ro
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 5s
       timeout: 10s
       retries: 12
 
-  # ENV=local only (`make local`): a throwaway database instead of Neon, for manual testing.
-  # Same major version as Neon (Postgres 18).
+  # A local database instead of Neon. Same major version as Neon (Postgres 18).
   postgres:
     image: postgres:18
     environment:
@@ -29,6 +50,9 @@ services:
       POSTGRES_DB: reviews
     ports:
       - "5432:5432"
+    volumes:
+      # Postgres 18 keeps its data under /var/lib/postgresql/18/docker: mount the parent.
+      - postgres-data:/var/lib/postgresql
     healthcheck:
       # Over TCP: while it initialises, Postgres runs a temporary server on the socket only.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "reviews"]
@@ -45,11 +69,66 @@ services:
     volumes:
       - ./mocks/tickets:/home/wiremock:ro
 
+  # One-shot: makes this machine's Gateway key pair, like `make token` does (.local/gateway-key.pem,
+  # public half in mocks/gateway/__files/, both git-ignored), so the Gateway stand-in can serve it.
+  # Does nothing if the key already exists. Runs as your user so the files stay yours (set UID/GID
+  # if yours isn't 1000).
+  gateway-keys:
+    build: .
+    image: review-service:local
+    user: "${UID:-1000}:${GID:-1000}"
+    environment:
+      <<: *app-env
+    volumes:
+      - .:/repo
+    command: ["python", "/repo/scripts/dev_token.py", "--keys-only"]
+    restart: "no"
+
   # G4's Gateway, as far as we need it: its public signing keys at /.well-known/jwks.json. They are
-  # a key pair made for this machine by `make token` (git-ignored), which also signs login tokens.
+  # a key pair made for this machine (by `gateway-keys` or `make token`), which also signs login
+  # tokens. WireMock reads the file on each request, so it may appear after the Gateway starts.
   gateway:
     image: wiremock/wiremock:3.13.2
     ports:
       - "8080:8080"
     volumes:
       - ./mocks/gateway:/home/wiremock:ro
+
+  # One-shot: applies the Alembic migrations, then exits. The API starts only if it succeeded.
+  migrate:
+    build: .
+    image: review-service:local
+    environment:
+      <<: *app-env
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The Review & Rating API, built from the Dockerfile, with the broker consumer inside:
+  # http://localhost:8000/docs. Login tokens for it: `make token docker=1`.
+  api:
+    build: .
+    image: review-service:local
+    environment:
+      <<: *app-env
+      CONSUMER_ENABLED: "true"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      tickets:
+        condition: service_started
+      gateway:
+        condition: service_started
+      gateway-keys:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

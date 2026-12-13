@@ -1,0 +1,32 @@
+# Keep the build context small and secret-free: only what the Dockerfile copies is needed.
+
+# Secrets and local state
+.env*
+.local/
+.neon
+mocks/gateway/__files/
+
+# Git, virtualenvs, caches
+.git/
+.github/
+.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Not needed in the image
+tests/
+docs/
+observability/
+*.md
+!README.md
+compose.yaml
+Makefile
+.idea/
+.vscode/
