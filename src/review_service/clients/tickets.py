@@ -13,7 +13,8 @@ answers both of our questions:
     200 OK
     [{"ticketId": "...", "eventId": "...", "userId": "...", "status": "VALIDATED", ...}]
 
-We only use userId; other fields may be added freely.
+We only use userId; other fields may be added freely. Every request has a timeout and goes
+through a circuit breaker (clients/http.py).
 """
 
 import logging
@@ -21,16 +22,17 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from review_service.clients.http import ServiceClient, ServiceUnavailable
 from review_service.config import settings
 
 logger = logging.getLogger(__name__)
 
 
-class TicketsUnavailable(Exception):
-    """Tickets could not answer (timeout, connection error, bad response): attendance unknown."""
+class TicketsUnavailable(ServiceUnavailable):
+    """Tickets could not answer (timeout, connection error, bad response, circuit open):
+    attendance unknown."""
 
 
 class _Ticket(BaseModel):
@@ -44,24 +46,15 @@ _TICKETS = TypeAdapter(list[_Ticket])
 
 # The whole attendee list of an Event can take G3 much longer than one user's check (a big Event,
 # or G3 waking up from Render's free tier), and nobody is waiting on it: the invitation job asks.
-# With the client's own timeout (2 s, for POST /reviews) a big Event would never be invited.
+# With the client's own deadline (2 s, for POST /reviews) a big Event would never be invited, and
+# every try would count towards opening the circuit that POST /reviews shares.
 LIST_TIMEOUT_S = 15.0
 
 
-class TicketsClient:
-    def __init__(
-        self,
-        base_url: str | None,
-        timeout: float = 2.0,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self._configured = bool(base_url)  # TICKETS_URL unset: every call is "unavailable"
-        self._http = httpx.AsyncClient(
-            base_url=base_url or "",
-            timeout=timeout,
-            transport=transport,
-            headers={"X-Service-Name": "reviews"},
-        )
+class TicketsClient(ServiceClient):
+    service = "Tickets"
+    url_setting = "TICKETS_URL"
+    unavailable = TicketsUnavailable
 
     async def has_attended(self, event_id: UUID, user_id: UUID) -> bool:
         """True if the user has a ticket validated at the door for the event."""
@@ -78,27 +71,8 @@ class TicketsClient:
             raise TicketsUnavailable("Tickets answered tickets without a valid userId") from exc
 
     async def _validated_tickets(self, timeout: float | None = None, **filters: UUID) -> list[Any]:
-        """The tickets matching `filters` and validated at the door. `timeout` replaces the
-        client's own for this request."""
-        if not self._configured:
-            raise TicketsUnavailable("TICKETS_URL is not set")
         params = {name: str(value) for name, value in filters.items()} | {"status": "VALIDATED"}
-        try:
-            response = await self._http.get(
-                "/api/v1/tickets",
-                params=params,
-                timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout,
-            )
-        except httpx.HTTPError as exc:  # timeouts, connection errors, ...
-            raise TicketsUnavailable(f"Tickets request failed: {exc!r}") from exc
-
-        if response.status_code >= 400:
-            # 5xx is an outage. A 4xx means our assumed contract is wrong; either way we can't
-            # verify attendance, so don't guess.
-            level = logging.ERROR if response.status_code < 500 else logging.WARNING
-            logger.log(level, "Tickets answered %s", response.status_code)
-            raise TicketsUnavailable(f"Tickets answered {response.status_code}")
-
+        response = await self._request("GET", "/api/v1/tickets", timeout=timeout, params=params)
         try:
             tickets = response.json()
         except ValueError as exc:
@@ -107,13 +81,11 @@ class TicketsClient:
             raise TicketsUnavailable("Tickets answered with an unexpected body")
         return tickets
 
-    async def aclose(self) -> None:
-        await self._http.aclose()
-
 
 @lru_cache
 def get_tickets_client() -> TicketsClient:
-    """FastAPI dependency, built once from the settings. Tests override it with a fake."""
+    """FastAPI dependency, built once from the settings and shared with the invitation job, so
+    both see the same circuit breaker. Tests override it with a fake."""
     if not settings.tickets_url:
         logger.error(
             "TICKETS_URL is not set: attendance can't be checked, so POST /reviews answers 503"

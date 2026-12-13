@@ -164,6 +164,13 @@ We call two services directly, with `X-Service-Name: reviews` (report §5.3). Ea
 | `TicketsClient.list_attendees` | `GET /api/v1/tickets?eventId=&status=VALIDATED` (G3): who attended? | the invitation job |
 | `NotificationsClient.send_review_invitation` | `POST /api/v1/notifications` (G4): email a user, by userId, an invitation to review an Event | the invitation job |
 
+**Resilience.** Both clients share `clients/http.py`:
+
+- **Timeout.** A deadline for the whole request (`TICKETS_TIMEOUT_S`, 2 s; `NOTIFICATIONS_TIMEOUT_S`, 5 s), not only for each read.
+- **Circuit breaker** (`clients/breaker.py`). After `CIRCUIT_FAILURE_THRESHOLD` (5) failures in a row (timeouts, connection errors, 5xx), the client stops calling the service for `CIRCUIT_RESET_S` (30 s) and fails at once. Then it lets one trial call through: if that works the circuit closes, otherwise it stays open for another 30 s. A 4xx doesn't count, because the service is up. While Tickets' circuit is open, `POST /reviews` answers `503 TICKETS_UNAVAILABLE` at once. Each client has one breaker, shared by the API and the job, in memory.
+
+To watch it, run `make demo-breaker` while `make local` runs. It slows the fake Tickets down past the 2 s deadline and creates reviews: the first 5 wait 2 s and answer 503, then the circuit is open and the next ones answer 503 at once, without calling Tickets. Once Tickets is fast again and 30 s have passed, one trial call goes through and the circuit closes (201). The API logs each change (`Tickets circuit opened`, `Tickets circuit closed`). For a shorter wait, give both the same setting: `CIRCUIT_RESET_S=10 make local` and `CIRCUIT_RESET_S=10 make demo-breaker`.
+
 ## API docs
 
 With `make local` or `make dev` running, Swagger UI is at http://127.0.0.1:8000/docs (try requests from the browser) and ReDoc at http://127.0.0.1:8000/redoc.

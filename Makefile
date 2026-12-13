@@ -11,8 +11,8 @@ RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-fi
 NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs where it's deployed))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up down api run consume publish poison demo-reads token migrate migration \
-	downgrade psql \
+.PHONY: help setup dev local up down api run consume publish poison demo-reads demo-breaker token migrate \
+	migration downgrade psql \
 	reset-dev test lint format openapi clean
 
 help: ## List targets
@@ -55,6 +55,9 @@ poison: ## Publish a message the handler always fails on, to watch the retries a
 
 demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work (needs `make local`)
 	uv run --env-file config/local.env python scripts/demo_reads.py
+
+demo-breaker: ## Resilience demo: slow down the fake Tickets and watch its circuit breaker open, then close (needs `make local`)
+	uv run --env-file config/local.env python scripts/demo_breaker.py
 
 token: ## Sign a login token for ENV=local: make token [roles=admin] [user=<uuid>]
 	@uv run --env-file config/local.env python scripts/dev_token.py \

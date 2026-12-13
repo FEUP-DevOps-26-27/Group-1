@@ -1,4 +1,8 @@
-"""Unit tests for `clients/notifications.py` (report §5.3.2). No DB; G4 is a mock transport."""
+"""Unit tests for `clients/notifications.py` (report §5.3.2). No DB; G4 is a mock transport.
+
+Timeouts and the circuit breaker are shared with the Tickets client (clients/http.py) and tested
+in test_tickets_client.py; here only G4's contract, and that its breaker is wired in.
+"""
 
 import json
 from uuid import uuid4
@@ -6,11 +10,14 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from review_service.clients.breaker import CircuitBreaker
 from review_service.clients.notifications import NotificationsClient, NotificationsUnavailable
 
 
-def client_for(handler) -> NotificationsClient:
-    return NotificationsClient("http://notifications", transport=httpx.MockTransport(handler))
+def client_for(handler, breaker: CircuitBreaker | None = None) -> NotificationsClient:
+    return NotificationsClient(
+        "http://notifications", breaker=breaker, transport=httpx.MockTransport(handler)
+    )
 
 
 async def test_request_follows_the_contract() -> None:
@@ -51,5 +58,25 @@ def _timeout(request: httpx.Request) -> httpx.Response:
     ids=["timeout", "503", "404"],
 )
 async def test_anything_but_2xx_raises_notifications_unavailable(handler) -> None:
-    with pytest.raises(NotificationsUnavailable):
+    with pytest.raises(NotificationsUnavailable) as raised:
         await client_for(handler).send_review_invitation(uuid4(), uuid4())
+    assert raised.value.attempted  # a request was sent: the invitation job counts it
+
+
+async def test_failures_in_a_row_open_the_circuit() -> None:
+    calls = 0
+
+    def down(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    client = client_for(down, CircuitBreaker("Notifications", failure_threshold=2))
+    for _ in range(2):
+        with pytest.raises(NotificationsUnavailable):
+            await client.send_review_invitation(uuid4(), uuid4())
+
+    with pytest.raises(NotificationsUnavailable) as raised:
+        await client.send_review_invitation(uuid4(), uuid4())
+    assert raised.value.attempted is False  # not sent, so not counted as an attempt
+    assert calls == 2
