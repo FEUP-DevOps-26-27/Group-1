@@ -1,0 +1,19 @@
+{
+  "name": "Who attended an Event (review invitations): the demo user of `make token`",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/api/v1/tickets",
+    "queryParameters": {
+      "eventId": { "matches": ".+" },
+      "status": { "equalTo": "VALIDATED" },
+      "userId": { "absent": true }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "body": "[{\"ticketId\": \"{{randomValue type='UUID'}}\", \"eventId\": \"{{request.query.eventId}}\", \"userId\": \"6b0f6a5e-2c1d-4e8b-9a37-5d2f1c0b7e41\", \"status\": \"VALIDATED\", \"validatedAt\": \"{{now}}\"}]",
+    "transformers": ["response-template"]
+  }
+}
