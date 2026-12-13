@@ -12,7 +12,7 @@ NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs
 .DEFAULT_GOAL := help
 .PHONY: help setup dev local up stack down reset-local logs api run consume publish poison demo-reads token migrate migration \
 	downgrade psql \
-	reset-dev test lint format openapi clean
+	reset-dev test coverage lint format openapi clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -93,6 +93,9 @@ reset-dev: ## Reset the dev branch to production's current data and schema
 
 test: ## Run the tests
 	$(RUN) pytest
+
+coverage: ## Run the tests with coverage; fails under 50%, like CI (htmlcov/index.html for details)
+	$(RUN) pytest --cov=review_service --cov-report=term --cov-report=html --cov-fail-under=50
 
 lint: ## Check lint and formatting
 	uv run ruff check .

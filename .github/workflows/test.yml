@@ -1,31 +1,123 @@
-# Runs the test suite on every pull request to main. On main, deploy.yml runs it after each merge,
-# before migrating and deploying.
-# Like `make test`, the tests use the Neon dev database: DATABASE_URL and DATABASE_URL_UNPOOLED
-# come from the repository secrets (the dev values, see the README).
-name: Tests
+# CI: runs on every push to any branch and on every pull request, and again after each merge into
+# main as the first step of deploy.yml. Four jobs, in parallel:
+#
+#   lint     ruff check and ruff format --check (like `make lint`)
+#   test     the migrations on an empty Postgres, then pytest with coverage; under 50% fails
+#   docker   builds the Dockerfile's image, then starts the whole compose.yaml stack and checks the
+#            API answers /health (what `docker compose up` does on a fresh clone)
+#   secrets  gitleaks over the whole git history
+#
+# No secrets needed: the tests use a Postgres service container, not Neon, and the external
+# services are faked in the tests.
+name: CI
 
 on:
+  push:
   pull_request:
-    branches: [main]
   workflow_call: # from deploy.yml
   workflow_dispatch: # run it again by hand from the Actions tab
 
 permissions:
   contents: read
 
-# A new push to the same PR cancels the run that's still going for the previous one.
+# A new push to the same branch or PR cancels the run that's still going for the previous one.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  lint:
+    name: Lint (ruff)
     runs-on: ubuntu-latest
-    env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      - name: Run the tests
-        run: uv run --frozen pytest
+      - name: ruff check
+        run: uv run --frozen ruff check --output-format=github .
+      - name: ruff format --check
+        run: uv run --frozen ruff format --check .
+
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    services:
+      # Same major version as Neon and compose.yaml.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: reviews
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d reviews"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/reviews
+      DATABASE_URL_UNPOOLED: postgresql://postgres:postgres@localhost:5432/reviews
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Apply the migrations to an empty database
+        run: uv run --frozen alembic upgrade head
+      - name: Run the tests with coverage (fails under 50%)
+        run: >-
+          uv run --frozen pytest
+          --cov=review_service --cov-report=term --cov-report=xml
+          --cov-fail-under=50
+          --junitxml=junit.xml
+      - name: Upload the coverage and test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            coverage.xml
+            junit.xml
+          if-no-files-found: ignore
+
+  docker:
+    name: Docker image and compose stack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: review-service:local
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start the whole stack, as on a fresh clone
+        # The image is already built (and tagged as compose.yaml names it), so no --build.
+        # gateway-keys writes into the checkout, so it runs as the runner's user, not 1000.
+        run: env UID="$(id -u)" GID="$(id -g)" docker compose up -d --wait --wait-timeout 180
+      - name: The API answers /health
+        run: curl --fail-with-body --silent --show-error http://localhost:8000/health
+      - name: Show the services and the API's logs
+        if: always()
+        run: |
+          docker compose ps -a
+          docker compose logs api migrate
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the whole history, not only the last commit
+      - name: Scan every commit with gitleaks
+        # The CLI from gitleaks' own image: gitleaks-action needs a paid license for organisations.
+        run: >-
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --redact --no-banner --verbose
