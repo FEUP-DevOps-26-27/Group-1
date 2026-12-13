@@ -22,9 +22,9 @@ From a fresh clone, with only Docker installed (no uv, no `.env`: every value is
 docker compose up -d --build    # or `make stack`, which also waits until everything is healthy
 ```
 
-That builds the API image from the `Dockerfile` and starts, in order: Postgres and RabbitMQ (G4's broker stand-in), the fake Tickets and the Gateway stand-in, `gateway-keys` (makes the Gateway's key pair once, see [Logins](#logins)), `migrate` (applies the Alembic migrations, then exits), and the `api` on http://localhost:8000/docs, with the broker consumer inside, once the migrations succeeded. `docker compose ps` shows them; `api`, `postgres` and `rabbitmq` report `healthy`.
+That builds the API image from the `Dockerfile` and starts, in order: Postgres and RabbitMQ (G4's broker stand-in), the fake Tickets and the Gateway stand-in, `gateway-keys` (makes the Gateway's key pair once, see [Logins](#logins)), `migrate` (applies the Alembic migrations, then exits), and the `api` on http://localhost:8000/docs, with the broker consumer inside, once the migrations succeeded. Next to them run Prometheus (:9090), Grafana (:3000) and Jaeger (:16686), see [Observability](#observability-wp6). `docker compose ps` shows them; `api`, `postgres`, `rabbitmq`, `prometheus` and `grafana` report `healthy`.
 
-Postgres and RabbitMQ keep their data in the named volumes `postgres-data` and `rabbitmq-data`, so `docker compose down` (`make down`) and `up` again find the same reviews, events and queues. `docker compose down --volumes` (`make reset-local`) deletes them.
+Postgres, RabbitMQ, Prometheus and Grafana keep their data in named volumes (`postgres-data`, `rabbitmq-data`, `prometheus-data`, `grafana-data`), so `docker compose down` (`make down`) and `up` again find the same reviews, events and queues. `docker compose down --volumes` (`make reset-local`) deletes them.
 
 The API container knows the Gateway as `http://gateway:8080`, so its tokens are signed for that issuer: `make token docker=1`. `make local` and the API container both use :8000, so run one at a time (`make up` starts only the infrastructure).
 
@@ -175,6 +175,29 @@ A user without the `admin` role gets `403 FORBIDDEN`. To see the retries and dea
 SELECT message_id, attempts, last_error, last_failed_at FROM message_retries;
 SELECT dlq_id, reason, attempts, last_error, resolved_at FROM dead_letter_messages ORDER BY dead_at DESC;
 ```
+
+## Observability (WP6)
+
+Three signals, all in `src/review_service/observability/`, and in the Docker stack (`make stack`) a UI for each:
+
+| Signal | What | Where to look (`make stack`) |
+|---|---|---|
+| Metrics | `GET /metrics` in Prometheus' format: `http_requests_total`, `http_request_errors_total` (4xx and 5xx) and the `http_request_duration_seconds` histogram, each by method, route template and status; `http_requests_in_progress`; `broker_consumer_connected` and `broker_messages_total` by outcome; Python's process metrics | Prometheus scrapes it every 5 s: http://localhost:9090. Grafana's dashboard **G1 Review & Rating Service** (`observability/grafana/dashboards/review-service.json`, provisioned): request rate, 5xx and 4xx error rate, p50/p95/p99 latency per route, broker state and messages: http://localhost:3000 (no login to view; `admin` / `GRAFANA_ADMIN_PASSWORD`, default `admin`, to edit) |
+| Logs | one JSON object per line on stderr, with `timestamp`, `level`, `logger`, `message`, the request's `request_id` and, inside a request, its `trace_id` and `span_id`. One access line per request (`review_service.access`) with method, route, status and duration. `LOG_FORMAT=text` for the terminal (`config/local.env`, `config/dev.env`) | `make logs`, or Render's Logs in production |
+| Traces | OpenTelemetry spans for each request (FastAPI), SQL query (SQLAlchemy) and call to Tickets (httpx, which passes the trace on to G3 in `traceparent`), exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Jaeger: http://localhost:16686, service `review-service` |
+
+**Request ID.** Every response carries `X-Request-ID`: the caller's (e.g. the Gateway's) if it sends a plain one, otherwise a new one. It is in every log line of that request, so a user's error report leads to its log lines, and their `trace_id` to the trace in Jaeger.
+
+**Health.** `GET /health` checks the database (`503` if it is down) and, when this process runs the consumer, reports the broker as `checks.broker`. A broker outage leaves `/health` at `200`: the API still serves every request and the consumer reconnects by itself, so the instance must not be restarted for it.
+
+To see the dashboard move, with `make stack` running:
+
+```sh
+make traffic                 # a minute of mixed requests (reads, 404s, 401s, 400s) at ~10 req/s
+make traffic seconds=300 rate=30
+```
+
+`/metrics` and `/health` are not routed by G4's Gateway and are left out of the OpenAPI document.
 
 ## API docs
 

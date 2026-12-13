@@ -12,7 +12,7 @@ NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs
 .DEFAULT_GOAL := help
 .PHONY: help setup dev local up stack down reset-local logs api run consume publish poison demo-reads token migrate migration \
 	downgrade psql \
-	reset-dev test coverage lint format openapi clean
+	reset-dev traffic test coverage lint format openapi clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -68,6 +68,10 @@ demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still w
 	uv run --env-file config/local.env python scripts/demo_reads.py
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
+traffic: ## Send a mix of requests for a minute, to watch Grafana move: make traffic [seconds=60] [rate=10]
+	uv run --env-file config/local.env python scripts/traffic.py \
+		$(if $(seconds),--seconds $(seconds)) $(if $(rate),--rate $(rate))
+
 token: ## Sign a login token for ENV=local: make token [roles=admin] [user=<uuid>] [docker=1]
 	@$(if $(docker),GATEWAY_URL=http://gateway:8080) uv run --env-file config/local.env python scripts/dev_token.py \
 		$(if $(roles),--roles $(roles)) $(if $(user),--user $(user))
