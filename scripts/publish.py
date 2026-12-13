@@ -16,6 +16,7 @@ real one (G3 refunds on EventCancelled).
 import argparse
 import asyncio
 import json
+import secrets
 import sys
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -62,7 +63,7 @@ def build(args: argparse.Namespace) -> tuple[str, dict]:
             return EVENT_COMPLETED, {**body, "payload": {"eventId": "not-a-uuid"}}
 
 
-async def publish(url: str, routing_key: str, body: dict) -> None:
+async def publish(url: str, routing_key: str, body: dict, traceparent: str) -> None:
     async with await aio_pika.connect(url) as connection:
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         exchange = await channel.get_exchange(settings.broker_exchange, ensure=True)
@@ -72,6 +73,8 @@ async def publish(url: str, routing_key: str, body: dict) -> None:
             delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
             message_id=body["messageId"],
             type=body["type"],
+            # Like G2: a W3C trace context, so our consumer's span joins this trace in Jaeger.
+            headers={"traceparent": traceparent},
         )
         # mandatory: the broker hands it back (instead of silently dropping it) if no queue is bound
         await exchange.publish(message, routing_key=routing_key, mandatory=True)
@@ -95,8 +98,10 @@ def main() -> int:
     url = broker._replace(netloc=f"{G2_USER}:{G2_LOCAL_PASSWORD}@{host}").geturl()
 
     routing_key, body = build(args)
+    trace_id = secrets.token_hex(16)
+    traceparent = f"00-{trace_id}-{secrets.token_hex(8)}-01"
     try:
-        asyncio.run(publish(url, routing_key, body))
+        asyncio.run(publish(url, routing_key, body, traceparent))
     except DeliveryError:
         sys.exit(
             f"Not delivered: no queue is bound to exchange {settings.broker_exchange!r} for "
@@ -105,6 +110,7 @@ def main() -> int:
         )
 
     print(f"Published {routing_key} to exchange {settings.broker_exchange!r}, confirmed:")
+    print(f"traceparent: {traceparent}  (trace {trace_id} in Jaeger, with `make stack`)")
     print(json.dumps(body, indent=2))
     if args.kind == "completed":
         event_id, message_id = body["payload"]["eventId"], body["messageId"]

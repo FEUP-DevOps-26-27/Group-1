@@ -21,6 +21,7 @@ from aio_pika.exceptions import ChannelNotFoundEntity, ChannelPreconditionFailed
 from aiormq.exceptions import ChannelAccessRefused
 
 from review_service.consumer.messages import ROUTING_KEYS
+from review_service.observability.tracing import consume_span, mark_failed
 
 log = logging.getLogger(__name__)
 
@@ -62,14 +63,32 @@ async def process_one(
     is acked: from then on the retry table owns it, so the broker doesn't redeliver it forever. If
     storing it fails too (say the database is down), or there is no `on_failure`, the message goes
     back to the broker, which is the safe fallback.
+
+    Handling runs in a span that continues the publisher's trace (its `traceparent` header).
     """
+    with consume_span(
+        getattr(message, "headers", None),
+        routing_key=getattr(message, "routing_key", None),
+        message_id=getattr(message, "message_id", None),
+    ):
+        await _process(message, handle, redelivery_delay, on_failure)
+
+
+async def _process(
+    message: Delivery,
+    handle: Handle,
+    redelivery_delay: float,
+    on_failure: OnFailure | None,
+) -> None:
     try:
         await handle(message.body)
     except Unprocessable as exc:
+        mark_failed(exc)
         log.warning("Rejected to the dead-letter queue: %s", exc)
         await message.reject(requeue=False)
         return
     except Exception as exc:
+        mark_failed(exc)
         log.exception("Failed to handle a message")
         if on_failure is not None:
             try:

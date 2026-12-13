@@ -11,7 +11,8 @@ ISO-8601 UTC like 2026-12-20T23:05:00.000Z):
      "payload": {"eventId": "<uuid>", "reason": "...", "reservationId": "<uuid>"}}
 
 placeId is G5's venueId. promoterUserId is still to be agreed with G2 (see EventCompletedPayload).
-AMQP properties and headers (e.g. traceparent) are ignored.
+AMQP properties and headers are not part of the contract; G2's W3C `traceparent` header only
+continues the trace (rabbitmq.py, observability/tracing.py).
 """
 
 from typing import Annotated, Literal
