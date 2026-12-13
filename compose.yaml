@@ -100,13 +100,17 @@ services:
     volumes:
       - ./mocks/gateway:/home/wiremock:ro
 
-  # One-shot: applies the Alembic migrations, then exits. The API starts only if it succeeded.
+  # One-shot, as the database owner: applies the Alembic migrations, then makes the API's login role
+  # (a member of reviews_app, migration 0005: rows only, no schema changes), then exits. The API
+  # starts only if it succeeded.
   migrate:
     build: .
     image: review-service:local
     environment:
       <<: *app-env
-    command: ["alembic", "upgrade", "head"]
+      APP_DB_USER: reviews_api
+      APP_DB_PASSWORD: reviews_api
+    command: ["sh", "-c", "alembic upgrade head && python scripts/db_app_user.py"]
     restart: "no"
     depends_on:
       postgres:
@@ -119,6 +123,9 @@ services:
     image: review-service:local
     environment:
       <<: *app-env
+      # Least privilege: the API reads and writes rows as reviews_api, never as the owner.
+      DATABASE_URL: postgresql://reviews_api:reviews_api@postgres:5432/reviews
+      DATABASE_URL_UNPOOLED: postgresql://reviews_api:reviews_api@postgres:5432/reviews
       CONSUMER_ENABLED: "true"
       # Traces go to Jaeger over OTLP/HTTP (observability/tracing.py).
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318

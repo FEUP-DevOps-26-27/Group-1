@@ -137,6 +137,23 @@ gh secret set -f .env.prod --env production  # production environment: prod
 gh secret set RENDER_DEPLOY_HOOK_URL --env production   # paste the deploy hook when asked
 ```
 
+## Least-privilege database user (WP6)
+
+The API never needs to change the schema, so it doesn't connect as the database owner. Migration `0005` creates the role `reviews_app` (no login) with only `SELECT`, `INSERT`, `UPDATE` and `DELETE` on our tables and their sequences (also on tables later migrations add), and nothing on `alembic_version`. The API logs in as a role that is a member of `reviews_app`; only the migrations use the owner:
+
+| Variable | Connects as | Used by |
+|---|---|---|
+| `DATABASE_URL` | the API's login role (member of `reviews_app`) | the API and the consumer |
+| `DATABASE_URL_UNPOOLED` | the owner | `alembic upgrade head` (migrate.yml, `make migrate`, compose's `migrate`) |
+
+In `docker compose`, `migrate` runs `scripts/db_app_user.py` after the migrations, which makes the login role `reviews_api`, and the `api` container connects with it. `tests/test_db_privileges.py` checks that `reviews_app` can read and write rows but can't `DROP`, `ALTER`, `TRUNCATE` or `CREATE` tables. `make local` and `make dev` still connect as the owner, for convenience.
+
+**On Neon (production and dev), once, by someone with access:** migration `0005` already creates `reviews_app` there when migrate.yml runs after the merge. Then:
+
+1. In the Neon console, create a role for the API on the branch (e.g. `reviews_api`), and in the SQL editor run `GRANT reviews_app TO reviews_api;`.
+2. On Render, set `DATABASE_URL` to that role's pooled connection string. Keep `DATABASE_URL_UNPOOLED` (owner) only in GitHub's secrets for migrate.yml; the API on Render doesn't need it, so it can hold the same value as `DATABASE_URL`.
+3. Check `/health` and a review write.
+
 ## Retries and dead-letter queue (WP4)
 
 When the consumer fails to handle a message (the database is down, say), `dlq.capture_failure` stores it in `message_retries` and the consumer acks it. A retry loop next to the consumer, in the API process, then runs it again through the same handler, waiting 30 s after the 1st failed attempt, then 1 min, 2 min and 4 min. After the 5th failed attempt the message moves to `dead_letter_messages` with reason `MAX_RETRIES`. If the failure cannot be stored either, because the database is still down, the consumer hands the message back to the broker. The logic is in `src/review_service/dlq.py`, and the consumer calls it through `on_failure` in `consumer/rabbitmq.py`.
