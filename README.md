@@ -197,7 +197,9 @@ make traffic                 # a minute of mixed requests (reads, 404s, 401s, 40
 make traffic seconds=300 rate=30
 ```
 
-`/metrics` and `/health` are not routed by G4's Gateway and are left out of the OpenAPI document.
+**Production in the same dashboard.** Prometheus also scrapes production on Render (`https://reviews-service-fhmv.onrender.com/metrics`, every 15 s, `env=prod`), so what the frontend does through G4's Gateway shows up too: pick it in the dashboard's **Environment** selector (`local` by default). That target is down until a build with `/metrics` is deployed to Render.
+
+`/metrics` and `/health` are not routed by G4's Gateway and are left out of the OpenAPI document. On Render `/metrics` is public, like `/health`: it holds counts and timings only, no data.
 
 ## API docs
 
