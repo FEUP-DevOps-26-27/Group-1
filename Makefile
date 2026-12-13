@@ -10,7 +10,7 @@ RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-fi
 NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs where it's deployed))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up down api run consume publish poison demo-reads token migrate migration \
+.PHONY: help setup dev local up stack down reset-local logs api run consume publish poison demo-reads token migrate migration \
 	downgrade psql \
 	reset-dev test lint format openapi clean
 
@@ -28,13 +28,25 @@ dev: ## Run the API (:8000, reload, consumer inside) on Neon dev and the real se
 local: up ## Run the API (:8000, reload, consumer inside) with everything on this machine
 	$(MAKE) --no-print-directory api ENV=local
 
+# The infrastructure only (not the API container): `make local` runs the API on the host instead.
+INFRA := postgres rabbitmq tickets gateway
+
 up: ## Start the Docker services (Postgres, RabbitMQ, fake Tickets and Gateway) and migrate the local Postgres
 	uv run --env-file config/local.env python scripts/dev_token.py --keys-only
-	docker compose up -d --wait
+	docker compose up -d --wait $(INFRA)
 	$(MAKE) --no-print-directory migrate ENV=local
 
-down: ## Stop the Docker services (local data, queues and messages are discarded)
+stack: ## Build and start the whole subsystem in Docker, the API included (http://localhost:8000/docs)
+	docker compose up -d --build --wait
+
+down: ## Stop the Docker services (the local database and queues are kept in their volumes)
+	docker compose down
+
+reset-local: ## Stop the Docker services and delete their volumes (local data, queues and messages)
 	docker compose down --volumes
+
+logs: ## Follow the API container's logs (`make stack`)
+	docker compose logs -f api
 
 api: ## Run the API with auto-reload on :8000 (the broker consumer runs inside it)
 	$(NOT_PROD)$(RUN) fastapi dev
@@ -55,8 +67,9 @@ poison: ## Publish a message the handler always fails on, to watch the retries a
 demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work (needs `make local`)
 	uv run --env-file config/local.env python scripts/demo_reads.py
 
-token: ## Sign a login token for ENV=local: make token [roles=admin] [user=<uuid>]
-	@uv run --env-file config/local.env python scripts/dev_token.py \
+# docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
+token: ## Sign a login token for ENV=local: make token [roles=admin] [user=<uuid>] [docker=1]
+	@$(if $(docker),GATEWAY_URL=http://gateway:8080) uv run --env-file config/local.env python scripts/dev_token.py \
 		$(if $(roles),--roles $(roles)) $(if $(user),--user $(user))
 
 migrate: ## Apply pending migrations
