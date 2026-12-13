@@ -161,3 +161,21 @@ async def test_the_attendee_list_may_take_longer_than_one_users_check():
     await client.has_attended(uuid4(), uuid4())
 
     assert [t["read"] for t in timeouts] == [tickets_module.LIST_TIMEOUT_S, 0.05]
+
+
+@pytest.mark.parametrize("base_url", [None, ""])
+async def test_without_tickets_url_every_call_is_unavailable(base_url: str | None):
+    """TICKETS_URL unset: no request is sent, neither for one user nor for the attendee list."""
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=[])
+
+    client = TicketsClient(base_url, transport=httpx.MockTransport(handler))
+
+    with pytest.raises(TicketsUnavailable, match="TICKETS_URL is not set"):
+        await client.has_attended(uuid4(), uuid4())
+    with pytest.raises(TicketsUnavailable, match="TICKETS_URL is not set"):
+        await client.list_attendees(uuid4())
+    assert sent == []
