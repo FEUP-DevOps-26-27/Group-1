@@ -8,16 +8,21 @@ go nowhere. OTEL_SERVICE_NAME names the service in Jaeger (default `review-servi
 
 import logging
 import os
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 
 from fastapi import FastAPI
-from opentelemetry import trace
+from opentelemetry import propagate, trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from review_service.observability.logs import request_id_var
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +51,50 @@ def configure_tracing(app: FastAPI, engine: AsyncEngine) -> None:
         engine=engine.sync_engine, tracer_provider=_provider, skip_dep_check=True
     )
     HTTPXClientInstrumentor().instrument(tracer_provider=_provider)
+
+
+@contextmanager
+def consume_span(
+    headers: Mapping[str, object] | None,
+    routing_key: str | None = None,
+    message_id: str | None = None,
+) -> Iterator[Span]:
+    """A span for handling one broker message, continuing the publisher's trace.
+
+    G2 sends a W3C `traceparent` header with each message: the span becomes a child of G2's, so one
+    trace in Jaeger shows the Event ending at G2 and us storing it (and every SQL query under it).
+    Without the header the span starts a new trace. The message's ID stands in for a request ID in
+    the logs written meanwhile.
+    """
+    carrier = {
+        key: value.decode() if isinstance(value, bytes) else str(value)
+        for key, value in (headers or {}).items()
+        if value is not None
+    }
+    attributes = {"messaging.system": "rabbitmq", "messaging.operation.type": "process"}
+    if routing_key:
+        attributes["messaging.rabbitmq.destination.routing_key"] = routing_key
+    if message_id:
+        attributes["messaging.message.id"] = message_id
+    tracer = trace.get_tracer("review_service.consumer")
+    token = request_id_var.set(message_id)
+    try:
+        with tracer.start_as_current_span(
+            f"{routing_key or 'message'} process",
+            context=propagate.extract(carrier),
+            kind=SpanKind.CONSUMER,
+            attributes=attributes,
+        ) as span:
+            yield span
+    finally:
+        request_id_var.reset(token)
+
+
+def mark_failed(exc: BaseException) -> None:
+    """Record a handling failure on the current span, so it shows red in Jaeger."""
+    span = trace.get_current_span()
+    span.record_exception(exc)
+    span.set_status(Status(StatusCode.ERROR, str(exc)))
 
 
 def shutdown_tracing() -> None:
