@@ -14,6 +14,9 @@ from review_service.observability.logs import request_id_var
 log = logging.getLogger("review_service.access")
 
 REQUEST_ID_HEADER = "X-Request-ID"
+# G4's Gateway sends its own ID as X-Correlation-ID: we use it as the request ID, so one value
+# follows a request through the Gateway's logs and ours, and we send it back under both names.
+CORRELATION_ID_HEADER = "X-Correlation-ID"
 # A caller's (e.g. the Gateway's) request ID is kept only if it is short and plain, so it can't
 # forge log lines; otherwise we make our own.
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
@@ -28,7 +31,7 @@ def _route(request: Request) -> str:
 
 
 async def observe(request: Request, call_next: RequestResponseEndpoint) -> Response:
-    given = request.headers.get(REQUEST_ID_HEADER, "")
+    given = request.headers.get(REQUEST_ID_HEADER) or request.headers.get(CORRELATION_ID_HEADER, "")
     request_id = given if _VALID_REQUEST_ID.fullmatch(given) else uuid4().hex
     token = request_id_var.set(request_id)
     metrics.IN_PROGRESS.inc()
@@ -38,6 +41,7 @@ async def observe(request: Request, call_next: RequestResponseEndpoint) -> Respo
         response = await call_next(request)
         status = response.status_code
         response.headers[REQUEST_ID_HEADER] = request_id
+        response.headers[CORRELATION_ID_HEADER] = request_id
         return response
     finally:
         seconds = perf_counter() - start
