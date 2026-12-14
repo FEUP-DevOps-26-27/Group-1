@@ -1,0 +1,13 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "GET",
+    "url": "/users/00000000-0000-0000-0000-000000000404",
+    "headers": { "X-Service-Key": { "equalTo": "local-dev-service-key" } }
+  },
+  "response": {
+    "status": 404,
+    "headers": { "Content-Type": "application/problem+json" },
+    "jsonBody": { "type": "about:blank", "title": "Not Found", "status": 404, "detail": "user not found" }
+  }
+}

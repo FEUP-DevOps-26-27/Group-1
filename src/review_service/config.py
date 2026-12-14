@@ -37,6 +37,24 @@ class Settings(BaseSettings):
     # background workers. The tests switch it off.
     consumer_enabled: bool = True
 
+    # Review invitation emails (WP5, clients/notifications.py). G4's Users service gives the
+    # attendee's name and email address (clients/users.py): G4's direct URL for service-to-service
+    # lookups, not the Gateway, and the service key G4 sends privately (secret).
+    users_url: str | None = None
+    users_service_key: str | None = None
+    users_timeout_s: float = 5.0
+    # Mailtrap sends the emails over its HTTPS API (clients/email.py): Render's free tier blocks
+    # SMTP. MAILTRAP_API_TOKEN is secret. With MAILTRAP_SANDBOX_ID set, the emails land in that
+    # Sandbox and aren't delivered; unset, Email Sending delivers them, from a domain verified in
+    # Mailtrap. MAIL_FROM is the From address, e.g. "DCN Reviews <reviews@example.org>".
+    # MAILTRAP_REGION is the account's region, chosen when it was created: its token only works
+    # with that region's hosts. EU is preselected when signing up from an EU country.
+    mailtrap_api_token: str | None = None
+    mailtrap_sandbox_id: str | None = None
+    mailtrap_region: Literal["eu", "global"] = "eu"
+    mail_from: str | None = None
+    mail_timeout_s: float = 10.0
+
     # Render sets this to the service's public URL. When set, the API requests its own /health
     # every 10 minutes so the free instance never spins down (keepalive.py).
     render_external_url: str | None = None

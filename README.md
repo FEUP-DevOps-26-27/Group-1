@@ -22,7 +22,7 @@ From a fresh clone, with only Docker installed (no uv, no `.env`: every value is
 docker compose up -d --build    # or `make stack`, which also waits until everything is healthy
 ```
 
-That builds the API image from the `Dockerfile` and starts, in order: Postgres and RabbitMQ (G4's broker stand-in), the fake Tickets and the Gateway stand-in, `gateway-keys` (makes the Gateway's key pair once, see [Logins](#logins)), `migrate` (applies the Alembic migrations, then exits), and the `api` on http://localhost:8000/docs, with the broker consumer inside, once the migrations succeeded. Next to them run Prometheus (:9090), Grafana (:3000) and Jaeger (:16686), see [Observability](#observability-wp6). `docker compose ps` shows them; `api`, `postgres`, `rabbitmq`, `prometheus` and `grafana` report `healthy`.
+That builds the API image from the `Dockerfile` and starts, in order: Postgres and RabbitMQ (G4's broker stand-in), the fake Tickets, the Gateway and Users stand-ins, `gateway-keys` (makes the Gateway's key pair once, see [Logins](#logins)), `migrate` (applies the Alembic migrations, then exits), and the `api` on http://localhost:8000/docs, with the broker consumer inside, once the migrations succeeded. Next to them run Prometheus (:9090), Grafana (:3000) and Jaeger (:16686), see [Observability](#observability-wp6). `docker compose ps` shows them; `api`, `postgres`, `rabbitmq`, `prometheus` and `grafana` report `healthy`.
 
 Postgres, RabbitMQ, Prometheus and Grafana keep their data in named volumes (`postgres-data`, `rabbitmq-data`, `prometheus-data`, `grafana-data`), so `docker compose down` (`make down`) and `up` again find the same reviews, events and queues. `docker compose down --volumes` (`make reset-local`) deletes them.
 
@@ -34,7 +34,7 @@ The API container knows the Gateway as `http://gateway:8080`, so its tokens are 
 
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
-| `local` | Postgres in Docker, migrated by `make local` / `make up`, kept in a volume across `make down` (`make reset-local` deletes it) | stand-ins for G4's broker and Gateway, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
+| `local` | Postgres in Docker, migrated by `make local` / `make up`, kept in a volume across `make down` (`make reset-local` deletes it) | stand-ins for G4's broker, Gateway and Users, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
 | `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
@@ -229,6 +229,26 @@ make traffic seconds=300 rate=30
 **Production in the same dashboard.** Prometheus also scrapes production on Render (`https://reviews-service-fhmv.onrender.com/metrics`, every 15 s, `env=prod`), so what the frontend does through G4's Gateway shows up too: pick it in the dashboard's **Environment** selector (`local` by default). That target is down until a build with `/metrics` is deployed to Render.
 
 `/metrics` and `/health` are not routed by G4's Gateway and are left out of the OpenAPI document. On Render `/metrics` is public, like `/health`: it holds counts and timings only, no data.
+
+## Review invitation emails (WP5)
+
+Attendees get one email inviting them to review the Event (FR6), sent in two steps (`clients/notifications.py`):
+
+1. G4's Users service gives the attendee's name and email address: `GET $USERS_URL/users/{userId}` with `X-Service-Key: $USERS_SERVICE_KEY` (`clients/users.py`). `USERS_URL` is G4's direct Users URL for service-to-service lookups, not the Gateway. The address is fetched again for every email and never stored or logged. A user G4 no longer has (`404 user not found`) raises `NoSuchUser`, so that invitation can be skipped.
+2. Mailtrap sends a plain-text email with the review link the caller gives, through its HTTPS API (`clients/email.py`): Render's free tier blocks SMTP. With `MAILTRAP_SANDBOX_ID` set, the email lands in that Mailtrap Sandbox and isn't delivered; unset, Mailtrap's Email Sending delivers it, from a `MAIL_FROM` on a domain verified in Mailtrap. A Mailtrap account lives in one region, chosen when it is created (EU is preselected when signing up from an EU country), and its token only works with that region's hosts: `MAILTRAP_REGION` is `eu` by default, `global` for an account in the global region.
+
+Any other failure (G4 or Mailtrap down, too slow, refusing, or not configured) raises `NotificationsUnavailable`, so the caller can try again later.
+
+Locally, `make up` starts a G4 Users stand-in on :8082, where G4's local platform has its direct Users URL, with the same key, `local-dev-service-key`: every user is "Demo User", `user-<userId>@dcn.local`, except `00000000-0000-0000-0000-000000000404`, deleted. The Mailtrap token is secret, so it comes from the shell (or, for `docker compose`, a git-ignored `.env`). To send one by hand into our Sandbox:
+
+```sh
+make up
+MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/send_invitation.py 6b0f6a5e-2c1d-4e8b-9a37-5d2f1c0b7e41
+```
+
+With G4's local platform instead (its `users-direct` on :8082, key `local-dev-service-key`), register a user through its Gateway (`POST /users/register`) and pass that user's id: the email carries the address G4 holds.
+
+In production, set in Render: `USERS_URL` (G4's direct Users URL, as in `config/dev.env`), `USERS_SERVICE_KEY` (sent privately by G4), `MAILTRAP_API_TOKEN`, `MAIL_FROM`, `MAILTRAP_REGION=global` if the Mailtrap account isn't in the EU region and, to keep the emails in the Sandbox, `MAILTRAP_SANDBOX_ID`. Unset, no email is sent and the rest of the API is unaffected.
 
 ## API docs
 

@@ -1,0 +1,9 @@
+{
+  "priority": 10,
+  "request": { "method": "GET", "urlPathPattern": "/users/.*" },
+  "response": {
+    "status": 401,
+    "headers": { "Content-Type": "application/problem+json" },
+    "jsonBody": { "type": "about:blank", "title": "Unauthorized", "status": 401, "detail": "authentication required" }
+  }
+}
