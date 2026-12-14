@@ -1,6 +1,6 @@
 # ENV picks the configuration, config/$(ENV).env (committed, no secrets):
-#   local  everything on this machine: Postgres, RabbitMQ, a fake Tickets, a fake G4 Users and
-#          Mailpit for the emails, from compose.yaml
+#   local  everything on this machine: Postgres, RabbitMQ, a fake Tickets and a G4 Users stand-in,
+#          from compose.yaml
 #   dev    on this machine, against the Neon dev branch and the other groups' real services (the
 #          default); the secrets are in .env.dev (`make setup` writes the Neon ones)
 #   prod   the Neon production branch, only for deliberate one-off commands like `make psql
@@ -30,9 +30,9 @@ local: up ## Run the API (:8000, reload, consumer inside) with everything on thi
 	$(MAKE) --no-print-directory api ENV=local
 
 # The infrastructure only (not the API container): `make local` runs the API on the host instead.
-INFRA := postgres rabbitmq tickets gateway users mailpit
+INFRA := postgres rabbitmq tickets gateway users
 
-up: ## Start the Docker services (Postgres, RabbitMQ, fakes of Tickets, Gateway and Users, Mailpit) and migrate the local Postgres
+up: ## Start the Docker services (Postgres, RabbitMQ, fakes of Tickets, Gateway and Users) and migrate the local Postgres
 	uv run --env-file config/local.env python scripts/dev_token.py --keys-only
 	docker compose up -d --wait $(INFRA)
 	$(MAKE) --no-print-directory migrate ENV=local

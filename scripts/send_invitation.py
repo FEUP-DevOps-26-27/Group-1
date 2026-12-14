@@ -1,11 +1,12 @@
-"""Send one review invitation email now (WP5, #27): G4's Users service, then our SMTP server.
+"""Send one review invitation email now (WP5, #27): G4's Users service, then Mailtrap.
 
     uv run --env-file config/local.env python scripts/send_invitation.py <userId>
     uv run --env-file config/local.env python scripts/send_invitation.py <userId> <eventId> <link>
 
-Locally the email lands in Mailpit (http://localhost:8025). With G4's local platform running
-instead of our fake Users, pass a userId registered there to email that user. Until the invitation
-job (#29) sends them, this is the way to send one by hand.
+Needs MAILTRAP_API_TOKEN (and MAILTRAP_SANDBOX_ID to catch the email in our Mailtrap Sandbox) in
+the environment. With G4's local platform running instead of our G4 Users stand-in, pass a userId
+registered there to email that user. Until the invitation job (#29) sends them, this is the way to
+send one by hand.
 """
 
 import argparse

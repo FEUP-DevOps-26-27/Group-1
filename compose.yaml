@@ -23,13 +23,14 @@ x-app-env: &app-env
   BROKER_URL: amqp://g1-reviews:local-g1-reviews-password@rabbitmq:5672/
   GATEWAY_URL: http://gateway:8080
   TICKETS_URL: http://tickets:8080
-  # Review invitation emails (WP5): the fake G4 Users service and Mailpit below.
+  # Review invitation emails (WP5): the G4 Users stand-in below, and Mailtrap. Its token is secret:
+  # from your shell or a git-ignored .env next to this file. Unset, no email is sent.
   USERS_URL: http://users:8080
   USERS_SERVICE_KEY: local-dev-service-key
-  SMTP_HOST: mailpit
-  SMTP_PORT: "1025"
-  SMTP_STARTTLS: "false"
-  SMTP_FROM: DCN Reviews <reviews@dcn.local>
+  MAIL_FROM: DCN Reviews <reviews@dcn.local>
+  MAILTRAP_API_TOKEN: ${MAILTRAP_API_TOKEN:-}
+  MAILTRAP_SANDBOX_ID: ${MAILTRAP_SANDBOX_ID:-}
+  MAILTRAP_REGION: ${MAILTRAP_REGION:-eu}
   OTEL_SERVICE_NAME: review-service
 
 services:
@@ -92,14 +93,6 @@ services:
       - "8082:8080"
     volumes:
       - ./mocks/users:/home/wiremock:ro
-
-  # Catches every email the API sends, instead of an email provider: SMTP on :1025, and the inbox
-  # at http://localhost:8025. Keeps them in memory only.
-  mailpit:
-    image: axllent/mailpit:v1.35.1
-    ports:
-      - "1025:1025"
-      - "8025:8025"
 
   # One-shot: makes this machine's Gateway key pair, like `make token` does (.local/gateway-key.pem,
   # public half in mocks/gateway/__files/, both git-ignored), so the Gateway stand-in can serve it.
@@ -168,8 +161,6 @@ services:
       gateway:
         condition: service_started
       users:
-        condition: service_started
-      mailpit:
         condition: service_started
       gateway-keys:
         condition: service_completed_successfully

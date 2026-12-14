@@ -1,69 +1,50 @@
 """Emailing a review invitation (WP5, report §5.3.2), for the review invitation job (#29).
 
-The report planned to ask a G4 Notifications service to email the attendee, but G4's platform has
-none. So the email is sent here, in two steps:
+Two steps for each invitation:
 
 1. G4's Users service gives the attendee's name and email address (clients/users.py). We never
    store the address (NFR5); it is fetched again for every email.
-2. Our SMTP server sends the email (clients/email.py).
-
-The email's Message-ID is the same every time one invitation is sent, so if we crash after the
-SMTP server accepted it but before the invitation is marked SENT, the copy the next run sends has
-the same Message-ID, which mail clients that drop duplicates (Gmail) recognise.
+2. Mailtrap sends the email (clients/email.py).
 """
 
-from email.message import EmailMessage
-from email.utils import formataddr, parseaddr
 from functools import lru_cache
-from uuid import UUID, uuid5
+from uuid import UUID
 
-from review_service.clients.email import EmailUnavailable, SmtpSender
+from review_service.clients.email import Email, EmailUnavailable, MailtrapSender
 from review_service.clients.users import Contact, UsersClient, UsersUnavailable
 from review_service.config import settings
 
 SUBJECT = "How was the Event? Rate it in a minute"
+CATEGORY = "Review invitation"  # groups these emails in Mailtrap's logs and stats
 
 
 class NotificationsUnavailable(Exception):
-    """The invitation wasn't sent: G4's Users service or our SMTP server failed."""
+    """The invitation wasn't sent: G4's Users service or Mailtrap failed."""
 
 
 class NoSuchUser(Exception):
     """G4 has no such user (the account was deleted): there is nobody to invite."""
 
 
-def invitation_id(event_id: UUID, user_id: UUID) -> UUID:
-    """One id per invitation: the same for every attempt, different for every other one."""
-    return uuid5(event_id, str(user_id))
-
-
-def invitation_email(
-    sender: str, to: Contact, event_id: UUID, user_id: UUID, review_url: str | None
-) -> EmailMessage:
+def invitation_email(to: Contact, review_url: str | None) -> Email:
     """The invitation for one attendee. Plain text, with the link to review the Event."""
-    name = " ".join(to.name.split())  # one line: a header can't hold a line break
-    domain = parseaddr(sender)[1].rpartition("@")[2] or "localhost"
-    message = EmailMessage()
-    message["From"] = sender
-    message["To"] = formataddr((name, to.email))
-    message["Subject"] = SUBJECT
-    message["Message-ID"] = f"<review-invitation.{invitation_id(event_id, user_id)}@{domain}>"
+    name = " ".join(to.name.split())  # one line: a name becomes part of the To header
     where = (
         f"Rate it, and its venue, from 1 to 5:\n\n{review_url}\n"
         if review_url
         else "Open the event in the app to rate it, and its venue, from 1 to 5.\n"
     )
-    message.set_content(
+    text = (
         f"Hi {name or 'there'},\n\n"
         "Thanks for coming to the Event. How was it? Your rating helps other people choose what "
         f"to go to next.\n\n{where}\n"
         "You get this email once, because you had a ticket for it.\n"
     )
-    return message
+    return Email(to_name=name, to_email=to.email, subject=SUBJECT, text=text, category=CATEGORY)
 
 
 class Notifications:
-    def __init__(self, users: UsersClient, email: SmtpSender) -> None:
+    def __init__(self, users: UsersClient, email: MailtrapSender) -> None:
         self.users = users
         self.email = email
 
@@ -73,7 +54,7 @@ class Notifications:
         """Email the attendee an invitation to review the Event.
 
         Raises `NoSuchUser` if G4 doesn't know them any more, `NotificationsUnavailable` unless
-        the SMTP server accepted the email.
+        Mailtrap accepted the email.
         """
         if self.email.missing:  # before asking G4: there would be no way to send it
             raise NotificationsUnavailable(f"{' and '.join(self.email.missing)} not set")
@@ -83,29 +64,26 @@ class Notifications:
             raise NotificationsUnavailable(str(exc)) from exc
         if contact is None:
             raise NoSuchUser(f"G4 has no user {user_id}")
-        assert self.email.sender
-        message = invitation_email(self.email.sender, contact, event_id, user_id, review_url)
         try:
-            await self.email.send(message)
+            await self.email.send(invitation_email(contact, review_url))
         except EmailUnavailable as exc:
-            raise NotificationsUnavailable(str(exc)) from exc
+            raise NotificationsUnavailable(f"Event {event_id}: {exc}") from exc
 
     async def aclose(self) -> None:
         await self.users.aclose()
+        await self.email.aclose()
 
 
 @lru_cache
 def get_notifications() -> Notifications:
     """Built once from the settings, and shared."""
     users = UsersClient(settings.users_url, settings.users_service_key, settings.users_timeout_s)
-    email = SmtpSender(
-        settings.smtp_host,
-        settings.smtp_port,
-        username=settings.smtp_username,
-        password=settings.smtp_password,
-        sender=settings.smtp_from,
-        starttls=settings.smtp_starttls,
-        timeout=settings.smtp_timeout_s,
+    email = MailtrapSender(
+        settings.mailtrap_api_token,
+        settings.mail_from,
+        settings.mailtrap_sandbox_id,
+        region=settings.mailtrap_region,
+        timeout=settings.mail_timeout_s,
     )
     return Notifications(users, email)
 
