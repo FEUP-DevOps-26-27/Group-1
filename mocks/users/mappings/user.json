@@ -1,0 +1,19 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/users/[0-9a-fA-F-]{36}",
+    "headers": { "X-Service-Key": { "equalTo": "local-dev-service-key" } }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "user_id": "{{request.path.[1]}}",
+      "name": "Demo User",
+      "email": "user-{{request.path.[1]}}@dcn.local",
+      "roles": ["client"]
+    },
+    "transformers": ["response-template"]
+  }
+}

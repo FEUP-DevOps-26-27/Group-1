@@ -37,6 +37,23 @@ class Settings(BaseSettings):
     # background workers. The tests switch it off.
     consumer_enabled: bool = True
 
+    # Review invitation emails (WP5, clients/notifications.py). G4's Users service gives the
+    # attendee's name and email address (clients/users.py): G4's direct URL for service-to-service
+    # lookups, not the Gateway, and the service key G4 sends privately (secret).
+    users_url: str | None = None
+    users_service_key: str | None = None
+    users_timeout_s: float = 5.0
+    # The SMTP server that sends the emails (clients/email.py): Mailpit locally, an email
+    # provider's relay in production. SMTP_FROM is the From address, e.g.
+    # "DCN Reviews <reviews@example.org>". SMTP_PASSWORD is secret.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_starttls: bool = True
+    smtp_timeout_s: float = 10.0
+
     # Render sets this to the service's public URL. When set, the API requests its own /health
     # every 10 minutes so the free instance never spins down (keepalive.py).
     render_external_url: str | None = None
