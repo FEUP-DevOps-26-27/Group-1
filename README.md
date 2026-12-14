@@ -101,10 +101,12 @@ Production is one free Render web service: the API, with the broker consumer ins
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Neon `production` (from `.env.prod`) |
-| `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com` |
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | both the pooled URL of `reviews_api` on Neon `production` (see [Least-privilege database user](#least-privilege-database-user-wp6)), not the owner's from `.env.prod` |
+| `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com`: the login keys, and G3's `/tickets/me` for attendance |
 | `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
+
+Without `GATEWAY_URL`, every request that needs a login answers `503 AUTH_UNAVAILABLE`. Render sets `RENDER_EXTERNAL_URL` itself. `NEON_BRANCH` and `NEON_BRANCH_ID` (from `neon env pull`) aren't needed. `PYTHON_VERSION` is optional, because `.python-version` already says 3.14.
 
 - **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).
 - **Keep-alive.** Render spins a free service down after 15 minutes without requests, and waking it takes about a minute, longer than G4's Gateway waits. Render sets `RENDER_EXTERNAL_URL`, and with it the API requests its own `/health` every 10 minutes (`keepalive.py`), so it never goes idle.
@@ -161,7 +163,7 @@ In `docker compose`, `migrate` runs `scripts/db_app_user.py` after the migration
 
 **On Neon (production and dev), once, by someone with access:** migration `0005` already creates `reviews_app` there when migrate.yml runs after the merge. Then:
 
-1. In the Neon console, create a role for the API on the branch (e.g. `reviews_api`), and in the SQL editor run `GRANT reviews_app TO reviews_api;`.
+1. In the Neon console's SQL editor, on the branch, as `neondb_owner`, run `CREATE ROLE reviews_api LOGIN PASSWORD '<password>';` and then `GRANT reviews_app TO reviews_api;`. Don't use the console's "Create role" button: Neon adds those roles to `neon_superuser`, which can write every table and create roles. A hex password (`openssl rand -hex 24`) needs no escaping in the URL.
 2. On Render, set `DATABASE_URL` to that role's pooled connection string. Keep `DATABASE_URL_UNPOOLED` (owner) only in GitHub's secrets for migrate.yml; the API on Render doesn't need it, so it can hold the same value as `DATABASE_URL`.
 3. Check `/health` and a review write.
 
