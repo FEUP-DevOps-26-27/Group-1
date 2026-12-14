@@ -36,6 +36,12 @@ class InvitationStatus(StrEnum):
     SKIPPED = "SKIPPED"
 
 
+class TicketStatus(StrEnum):
+    VALID = "VALID"
+    RETURNED = "RETURNED"  # the holder gave it back (G3's reason RETURNED)
+    EVENT_CANCELLED = "EVENT_CANCELLED"  # G3 cancelled it with its Event
+
+
 class DeadLetterReason(StrEnum):
     MAX_RETRIES = "MAX_RETRIES"
 
@@ -106,6 +112,22 @@ class ReviewInvitation(Base):
     status: Mapped[InvitationStatus] = mapped_column(varchar(InvitationStatus, 10))
     attempts: Mapped[int] = mapped_column(SmallInteger, server_default="0")
     sent_at: Mapped[datetime | None]
+
+
+class TicketHolder(Base):
+    """One row per ticket G3 issued (WP5, ticket_holders/): who holds it, and whether it's valid.
+
+    Fed by G3's TicketsIssued and TicketsCancelled. A holder of a VALID ticket when the Event ends
+    attended it, as far as anyone can tell: G3 doesn't check tickets at the door.
+    """
+
+    __tablename__ = "ticket_holders"
+
+    ticket_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    user_id: Mapped[uuid.UUID]  # G3's holderUserId: the `sub` of G4's login token
+    status: Mapped[TicketStatus] = mapped_column(varchar(TicketStatus, 15))
+    changed_at: Mapped[datetime]  # occurredAt of the message that set the status
 
 
 class ProcessedMessage(Base):

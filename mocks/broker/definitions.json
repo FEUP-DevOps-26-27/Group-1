@@ -24,6 +24,15 @@
         "max-connections": 10,
         "max-channels": 50
       }
+    },
+    {
+      "name": "g3-ticketing",
+      "password": "local-g3-ticketing-password",
+      "tags": [],
+      "limits": {
+        "max-connections": 10,
+        "max-channels": 50
+      }
     }
   ],
   "vhosts": [
@@ -52,11 +61,27 @@
       "configure": "^(g2\\..+|events)$",
       "write": "^(g2\\..+|events|system\\.logs)$",
       "read": "^(g2\\..+|reviews|events|ticketing\\.events|billing\\.events|places)$"
+    },
+    {
+      "user": "g3-ticketing",
+      "vhost": "/",
+      "configure": "^(g3\\.ticketing\\..+|ticketing\\.events)$",
+      "write": "^(g3\\.ticketing\\..+|ticketing\\.events|system\\.logs)$",
+      "read": "^(g3\\.ticketing\\..+|reviews|events|ticketing\\.events|billing\\.events|places)$"
     }
   ],
   "exchanges": [
     {
       "name": "events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "ticketing.events",
       "vhost": "/",
       "type": "topic",
       "durable": true,

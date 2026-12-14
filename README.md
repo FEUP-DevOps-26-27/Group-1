@@ -230,6 +230,25 @@ make traffic seconds=300 rate=30
 
 `/metrics` and `/health` are not routed by G4's Gateway and are left out of the OpenAPI document. On Render `/metrics` is public, like `/health`: it holds counts and timings only, no data.
 
+## Who attended an Event (WP5)
+
+G3 doesn't check tickets at the door, so whoever holds a valid ticket when the Event ends attended it, as far as anyone can tell (G3's own proposal). G3 announces every ticket it issues or cancels on its exchange, `ticketing.events`, and a second consumer in the API (`ticket_holders/`, started by `main.py` next to WP3's) keeps them in `ticket_holders`, one row per ticket:
+
+- `TicketsIssued` adds its tickets as `VALID`.
+- `TicketsCancelled` marks its tickets `RETURNED` (given back) or `EVENT_CANCELLED`.
+
+`ticket_holders.handler.attendees(session, eventId)` gives the users who hold a valid ticket for an Event, each once: the review invitation job (#29) invites them. Applying a message twice, or the two in either order, ends the same way, so redeliveries and G3's republished messages change nothing. The contract is in `src/review_service/ticket_holders/messages.py`.
+
+It uses WP3's adapter and G4's rules (`consumer/rabbitmq.py`): our durable queue `TICKETS_QUEUE` (`g1.tickets`; `g1.tickets.dev` in `config/dev.env`) is bound to `TICKETS_EXCHANGE` (`ticketing.events`) for both types, and dead-letters invalid messages to `g1.tickets.dlq`. A message that fails, say while the database is down, goes back to the broker and comes again 5 s later. Same `BROKER_URL` and `CONSUMER_ENABLED` as WP3's consumer. RabbitMQ drops messages no queue is bound for, so tickets sold before the queue first existed are missing: in production the API must have started once before G3 sells tickets.
+
+Locally, the broker in `compose.yaml` has G3's user and exchange, as on G4's platform. With `make local` running (it starts the consumer), publish as G3 would and list the attendees:
+
+```sh
+uv run --env-file config/local.env python scripts/ticket_holders.py issued --event <eventId> --user <userId> --count 2
+uv run --env-file config/local.env python scripts/ticket_holders.py cancelled --event <eventId> --user <userId> --ticket <ticketId>
+uv run --env-file config/local.env python scripts/ticket_holders.py attendees --event <eventId>
+```
+
 ## Review invitation emails (WP5)
 
 Attendees get one email inviting them to review the Event (FR6), sent in two steps (`clients/notifications.py`):

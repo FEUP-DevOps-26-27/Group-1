@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # The consumer runs inside the API process (main.py), because Render's free tier has no
     # background workers. The tests switch it off.
     consumer_enabled: bool = True
+    # Who attended an Event (WP5, ticket_holders/): G3's exchange (created by G4), and our own
+    # queue on it for TicketsIssued and TicketsCancelled. Same BROKER_URL and CONSUMER_ENABLED.
+    tickets_exchange: str = "ticketing.events"
+    tickets_queue: str = "g1.tickets"
 
     # Review invitation emails (WP5, clients/notifications.py). G4's Users service gives the
     # attendee's name and email address (clients/users.py): G4's direct URL for service-to-service

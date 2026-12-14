@@ -35,7 +35,8 @@ x-app-env: &app-env
 
 services:
   # G4's broker: same version (RabbitMQ 3.13), and the part of G4's setup we use (our user g1-reviews,
-  # G2's user g2-events, the `events` and `g1.dlx` exchanges, our queue limits), from
+  # G2's user g2-events, G3's user g3-ticketing, the `events`, `ticketing.events` and `g1.dlx`
+  # exchanges, our queue limits), from
   # mocks/broker/definitions.json, a subset of G4's dcn_architecture/local-broker/definitions.json.
   rabbitmq:
     image: rabbitmq:3.13-management

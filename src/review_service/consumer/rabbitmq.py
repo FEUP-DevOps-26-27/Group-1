@@ -105,10 +105,16 @@ async def _process(
     await message.ack()
 
 
-async def declare(channel: AbstractChannel, exchange_name: str, queue_name: str) -> AbstractQueue:
+async def declare(
+    channel: AbstractChannel,
+    exchange_name: str,
+    queue_name: str,
+    routing_keys: tuple[str, ...] = ROUTING_KEYS,
+) -> AbstractQueue:
     """Check G2's exchange, declare our queue and its dead-letter queue, and bind them.
 
     Safe to repeat. G4 creates the exchanges (G2's and our `g1.dlx`); we never declare them.
+    Binds `routing_keys`, by default G2's two message types.
     """
     try:
         exchange = await channel.get_exchange(exchange_name, ensure=True)  # passive: must exist
@@ -146,7 +152,7 @@ async def declare(channel: AbstractChannel, exchange_name: str, queue_name: str)
         )
         raise
     await dead_letters.bind(dead_letter_exchange, routing_key=queue_name)
-    for routing_key in ROUTING_KEYS:
+    for routing_key in routing_keys:
         await queue.bind(exchange, routing_key=routing_key)
     return queue
 
