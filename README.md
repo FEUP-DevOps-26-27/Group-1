@@ -44,7 +44,7 @@ The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: ev
 
 ## Logins
 
-G4's Gateway routes `/reviews` and `/reviews/*` to us, after our base URL `https://<host>/api/v1` (so `$GATEWAY/reviews/42` reaches `/api/v1/reviews/42`), only for logged-in users, and forwards their token unchanged (G4's integration guide). It doesn't route `/ratings` yet. Writes need it as `Authorization: Bearer <token>`; reads need none. `auth.py` checks it like G4 asks every service to: an RS256 signature from one of G4's public keys (`$GATEWAY_URL/.well-known/jwks.json`, cached for 5 minutes), issuer `GATEWAY_URL`, audience `dcn-event-platform`, not expired (tokens last 1 hour). The user is the token's `sub`; its `roles` (`client`, `venue-manager`, `admin`) matter only for `admin`, who may delete any review and manage the dead-letter queue. `X-User-*` headers are ignored. A bad or missing token is `401 UNAUTHENTICATED`; if G4's keys can't be fetched, writes answer `503 AUTH_UNAVAILABLE` and reads keep working.
+G4's Gateway routes `/reviews` and `/reviews/*` to us, after our base URL `https://<host>/api/v1` (so `$GATEWAY/reviews/42` reaches `/api/v1/reviews/42`), only for logged-in users, and forwards their token unchanged (G4's integration guide). It routes `/ratings` and `/ratings/*` to us too. Writes need it as `Authorization: Bearer <token>`; reads need none. `auth.py` checks it like G4 asks every service to: an RS256 signature from one of G4's public keys (`$GATEWAY_URL/.well-known/jwks.json`, cached for 5 minutes), issuer `GATEWAY_URL`, audience `dcn-event-platform`, not expired (tokens last 1 hour). The user is the token's `sub`; its `roles` (`client`, `venue-manager`, `admin`) matter only for `admin`, who may delete any review and manage the dead-letter queue. `X-User-*` headers are ignored. A bad or missing token is `401 UNAUTHENTICATED`; if G4's keys can't be fetched, writes answer `503 AUTH_UNAVAILABLE` and reads keep working.
 
 With `ENV=local`, `make token` signs tokens like G4's (its key pair is made on first use, in `.local/`) and the Gateway stand-in on :8080 serves the public half. In Swagger, click **Authorize** and paste one:
 
@@ -59,6 +59,18 @@ curl -X POST localhost:8000/api/v1/reviews -H "Authorization: Bearer $TOKEN" \
 ```
 
 The stand-ins use the same ports, users and passwords as G4's local platform (their repo: `docker compose up -d --build`). To try against theirs, `docker compose stop gateway rabbitmq`, start it with `G1_URL=http://host.docker.internal:8000/api/v1`, and get a token from its `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
+
+### Together with G4's local platform
+
+`compose.integration.yaml` runs our service inside G4's local platform ([their repo](https://github.com/FEUP-DevOps-26-27/group4), cloned next to this one as `../group4`, or `G4_REPO=<path>`): their Gateway, Users service and RabbitMQ, plus our Postgres, migrations and API. Their Gateway forwards `/reviews` and `/ratings` to our container (`G1_URL` in `integration/g4.env`).
+
+```sh
+make down          # it uses the same host ports
+make integration      # G4's Gateway on http://localhost:8080, our API on http://localhost:8001
+make integration-down
+```
+
+Two settings make it fit G4's platform: `JWT_ISSUER=http://localhost:8080`, because their Users service signs tokens with that issuer while we fetch the keys from `http://gateway:8080` inside Docker; and the request ID, which their Gateway sends as `X-Correlation-ID`: we use it as our `request_id`, so one ID shows up in their Gateway's log and in ours. G3's Tickets isn't part of it, so creating a review answers `503 TICKETS_UNAVAILABLE` unless `TICKETS_URL` points at one.
 
 ## Broker consumer (WP3)
 

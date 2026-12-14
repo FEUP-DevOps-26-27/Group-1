@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # the public keys at {GATEWAY_URL}/.well-known/jwks.json and requires `iss` to be this URL.
     # Unset: requests that need a login answer 503 AUTH_UNAVAILABLE; reads keep working.
     gateway_url: str | None = None
+    # The tokens' `iss`, when it isn't GATEWAY_URL. In G4's local platform the Gateway is reached as
+    # http://gateway:8080 inside Docker but signs tokens with iss=http://localhost:8080.
+    jwt_issuer: str | None = None
 
     # G4's RabbitMQ, amqps://USER:PASSWORD@HOST:5671/ in production. Unset: the consumer logs an
     # error and doesn't start (the API is unaffected).
@@ -59,6 +62,11 @@ class Settings(BaseSettings):
 def sqlalchemy_url(url: str) -> URL:
     """Neon hands out `postgresql://` URLs; point SQLAlchemy at the psycopg 3 driver."""
     return make_url(url).set(drivername="postgresql+psycopg")
+
+
+def token_issuer() -> str | None:
+    """The `iss` login tokens must carry: JWT_ISSUER, or GATEWAY_URL by default."""
+    return settings.jwt_issuer or settings.gateway_url
 
 
 settings = Settings()

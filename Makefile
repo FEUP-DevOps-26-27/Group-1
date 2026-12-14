@@ -10,7 +10,7 @@ RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-fi
 NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs where it's deployed))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up stack down reset-local logs api run consume publish poison demo-reads token migrate migration \
+.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison demo-reads token migrate migration \
 	downgrade psql \
 	reset-dev traffic test coverage lint format openapi clean
 
@@ -47,6 +47,13 @@ reset-local: ## Stop the Docker services and delete their volumes (local data, q
 
 logs: ## Follow the API container's logs (`make stack`)
 	docker compose logs -f api
+
+# G4's repo cloned next to this one (../group4), or G4_REPO=<path>. Same host ports as `make stack`.
+integration: ## Run G1 inside G4's local platform (their Gateway on :8080, ours on :8001); `make down` first
+	docker compose -f compose.integration.yaml up -d --build --wait gateway g1-reviews
+
+integration-down: ## Stop the G4 integration stack (its data is kept)
+	docker compose -f compose.integration.yaml down
 
 api: ## Run the API with auto-reload on :8000 (the broker consumer runs inside it)
 	$(NOT_PROD)$(RUN) fastapi dev

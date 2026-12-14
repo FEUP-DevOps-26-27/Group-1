@@ -162,3 +162,19 @@ async def test_consumer_counts_outcomes(monkeypatch: pytest.MonkeyPatch) -> None
 
     assert sample("broker_messages_total", outcome="PROCESSED") == before + 1
     assert sample("broker_messages_total", outcome="FAILED") == failed_before + 1
+
+
+def test_gateways_correlation_id_becomes_the_request_id(client: TestClient) -> None:
+    response = client.get("/health", headers={"X-Correlation-ID": "g4-corr-7"})
+
+    assert response.headers["X-Request-ID"] == "g4-corr-7"
+    assert response.headers["X-Correlation-ID"] == "g4-corr-7"
+
+
+def test_request_id_wins_over_correlation_id(client: TestClient) -> None:
+    response = client.get(
+        "/health", headers={"X-Request-ID": "req-1", "X-Correlation-ID": "corr-1"}
+    )
+
+    assert response.headers["X-Request-ID"] == "req-1"
+    assert response.headers["X-Correlation-ID"] == "req-1"
