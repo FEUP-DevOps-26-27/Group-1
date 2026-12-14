@@ -13,6 +13,7 @@ from review_service.consumer import service as consumer
 from review_service.db import engine
 from review_service.docs import add_docs
 from review_service.errors import install_error_handlers
+from review_service.ticket_holders import service as ticket_holders
 
 # Before uvicorn logs anything more: it has set up its own logging by the time it imports us.
 observability.configure_logging(settings.log_format, settings.log_level)
@@ -20,9 +21,9 @@ observability.configure_logging(settings.log_format, settings.log_level)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    # Background tasks of the API process: the broker consumer with WP4's retry loop and, on
-    # Render, the keep-alive.
-    tasks = [*consumer.start(), *keepalive.start()]
+    # Background tasks of the API process: the broker consumer with WP4's retry loop, the
+    # consumer of G3's tickets (WP5) and, on Render, the keep-alive.
+    tasks = [*consumer.start(), *ticket_holders.start(), *keepalive.start()]
     yield
     for task in tasks:
         task.cancel()  # a message being handled isn't acked, so the broker delivers it again
