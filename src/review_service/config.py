@@ -58,6 +58,16 @@ class Settings(BaseSettings):
     mailtrap_region: Literal["eu", "global"] = "eu"
     mail_from: str | None = None
     mail_timeout_s: float = 10.0
+    # The review invitation job (WP5, invitations.py), in the API process: a run at startup, then
+    # every INVITATIONS_INTERVAL_S. It needs the settings above; without them it doesn't start.
+    # REVIEW_LINK is the page where an attendee reviews the Event, with {eventId} in it: G4's
+    # frontend opens an Event with its review form at /events?event={eventId}. Unset: the email
+    # has no link. Nobody is emailed more than INVITATIONS_MAX_AGE_DAYS after an Event's invite
+    # time (say the job was off): older Events are marked done. The tests switch the job off.
+    invitations_enabled: bool = True
+    invitations_interval_s: float = 600.0
+    invitations_max_age_days: float = 7.0
+    review_link: str | None = None
 
     # Render sets this to the service's public URL. When set, the API requests its own /health
     # every 10 minutes so the free instance never spins down (keepalive.py).

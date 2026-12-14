@@ -31,6 +31,8 @@ x-app-env: &app-env
   MAILTRAP_API_TOKEN: ${MAILTRAP_API_TOKEN:-}
   MAILTRAP_SANDBOX_ID: ${MAILTRAP_SANDBOX_ID:-}
   MAILTRAP_REGION: ${MAILTRAP_REGION:-eu}
+  # The review link opens the Event in G4's frontend (its local port).
+  REVIEW_LINK: http://localhost:5173/events?event={eventId}
   OTEL_SERVICE_NAME: review-service
 
 services:

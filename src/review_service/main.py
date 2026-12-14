@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from review_service import keepalive, observability, openapi
+from review_service import invitations, keepalive, observability, openapi
 from review_service.api import router
 from review_service.clients.notifications import close_notifications
 from review_service.clients.tickets import close_tickets_client
@@ -22,8 +22,8 @@ observability.configure_logging(settings.log_format, settings.log_level)
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Background tasks of the API process: the broker consumer with WP4's retry loop, the
-    # consumer of G3's tickets (WP5) and, on Render, the keep-alive.
-    tasks = [*consumer.start(), *ticket_holders.start(), *keepalive.start()]
+    # consumer of G3's tickets and the review invitation job (WP5) and, on Render, the keep-alive.
+    tasks = [*consumer.start(), *ticket_holders.start(), *invitations.start(), *keepalive.start()]
     yield
     for task in tasks:
         task.cancel()  # a message being handled isn't acked, so the broker delivers it again

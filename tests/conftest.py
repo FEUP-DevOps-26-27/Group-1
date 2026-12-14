@@ -20,8 +20,10 @@ from review_service.main import app
 from review_service.models import EventStatus, Review, ReviewableEvent, Target
 
 # TestClient runs the app's lifespan. Whatever the local env files say, the tests don't consume
-# real messages, don't send keep-alive requests and see the docs without a password.
+# real messages, don't send keep-alive requests or review invitations, and see the docs without a
+# password.
 settings.consumer_enabled = False
+settings.invitations_enabled = False
 settings.render_external_url = None
 settings.docs_password = None
 
