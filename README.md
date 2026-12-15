@@ -223,6 +223,23 @@ docker compose up -d api                                       # back to the def
 
 Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
 
+**In production.** `make publish` publishes as G2 into G2's exchange, which other groups consume too, so it only runs locally. `make inject` publishes as us instead, straight into our own queue, so it also works on G4's real broker:
+
+1. It binds the queue to a private exchange, `g1.test`. G4 lets each group create exchanges with its own prefix and bind its own queues to them, and no other group can read them.
+2. It publishes one message there.
+3. It removes the binding, and with it the exchange.
+
+Only our consumer sees the message, and none of these adds an Event or a review:
+
+```sh
+make inject ENV=prod type=malformed           # broken JSON: IGNORED, rejected to g1.events.dlq (the script prints its count)
+make inject ENV=prod type=invalid             # JSON that breaks G2's contract: the same
+make inject ENV=prod type=duplicate msg=<id>  # a messageId already processed (from a "PROCESSED ..." log line): DUPLICATE
+make inject ENV=prod type=poison              # fails every time: 5 attempts (30 s, 1, 2, 4 min), then dead-lettered
+```
+
+Each prints the messageId to search Render's logs for. Production's `/metrics` counts the outcomes (`broker_messages_total{outcome=...}`). The poison message shows up in `GET /api/v1/admin/dead-letters` as an admin once it's dead-lettered (`MAX_RETRIES`), about 7.5 minutes later, and `POST .../discard` closes it. `ENV=local` and `ENV=dev` do the same against the local broker and the dev queue.
+
 A user with the `admin` role manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway routes only `/reviews*` to us, so call the service directly, with the same login token as any other request.
 
 A message that is not valid (broken JSON, a field of the wrong type) is not retried, because it would fail the same way every time. The consumer logs why (`IGNORED invalid message: ...`) and rejects it, so the broker moves it to `g1.events.dlq`, as G4's rules ask; it never reaches the database's dead-letter table. Only valid messages that kept failing end up there.
