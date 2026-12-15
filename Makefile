@@ -79,8 +79,9 @@ publish: ## Publish a sample G2 message: make publish type=completed|cancelled|i
 poison: ## Publish a message the handler always fails on, to watch the retries and the dead-letter queue
 	$(RUN) $(G4_ENV) python scripts/publish.py poison
 
-demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work (needs `make local`)
-	uv run --env-file config/local.env python scripts/demo_reads.py
+# docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
+demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work: make demo-reads [docker=1]
+	$(if $(docker),GATEWAY_URL=http://gateway:8080) uv run --env-file config/local.env python scripts/demo_reads.py
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
 traffic: ## Send a mix of requests for a minute, to watch Grafana move: make traffic [seconds=60] [rate=10]

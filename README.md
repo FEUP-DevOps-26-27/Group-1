@@ -337,7 +337,7 @@ make local                                   # terminal 1: the Docker services a
 
 # terminal 2: an Event that ended, with 5 attendees
 E=$(uuidgen)
-make publish type=completed event=$E
+make publish ENV=local type=completed event=$E
 for i in 1 2 3 4 5; do uv run --env-file config/local.env python scripts/ticket_holders.py issued --event $E --user $(uuidgen); done
 
 docker compose stop users                    # G4's Users service goes down

@@ -1,7 +1,7 @@
 """Resilience demo: reads keep working while Tickets (G3) is down.
 
     make local         # terminal 1: the API and its Docker services
-    make demo-reads    # terminal 2
+    make demo-reads    # terminal 2 (with the API container, `make stack`: docker=1)
 
 It adds an ended Event with one review to the LOCAL database, stops the fake Tickets container and
 calls the API. Every read answers 200; only creating a review, the one call that needs Tickets,
@@ -24,7 +24,7 @@ from review_service.config import settings, sqlalchemy_url
 from review_service.models import EventStatus, Review, ReviewableEvent, Target
 
 API = "http://127.0.0.1:8000"
-FAKE_TICKETS = "http://127.0.0.1:8081"  # the fake G3 behind the Gateway stand-in (compose.yaml)
+GATEWAY = "http://127.0.0.1:8080"  # the Gateway stand-in, which passes /tickets/* to the fake G3
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -60,14 +60,17 @@ def tickets(action: str) -> None:
     print(f"\n$ docker compose {action} tickets")
 
 
-def wait_for_tickets(seconds: int = 30) -> None:
-    """`docker compose start` returns before WireMock answers."""
+def wait_for_tickets(event_id: str, user: dict, seconds: int = 30) -> None:
+    """Until G3 answers through the Gateway, as the API asks it: `docker compose start` returns
+    before WireMock answers, and the Gateway may take a moment longer to reach it again."""
     for _ in range(seconds):
         try:
-            httpx.get(f"{FAKE_TICKETS}/__admin/health", timeout=1)
-            return
+            url = f"{GATEWAY}/tickets/me?eventId={event_id}"
+            if httpx.get(url, headers=user, timeout=1).status_code == 200:
+                return
         except httpx.TransportError:
-            time.sleep(1)
+            pass
+        time.sleep(1)
     sys.exit("Tickets did not come back")
 
 
@@ -105,7 +108,7 @@ def main() -> None:
         finally:
             tickets("start")
 
-        wait_for_tickets()
+        wait_for_tickets(event_id, user)
         print("Tickets is back:")
         call(client, "POST", "/api/v1/reviews", json=new_review, headers=user)
 
