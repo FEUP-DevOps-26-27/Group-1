@@ -5,18 +5,24 @@ Our own durable queue, TICKETS_QUEUE (`g1.tickets`), is bound to G3's exchange, 
 (consumer/rabbitmq.py): same G4 rules, same dead-letter queue setup, same ack after commit. It
 uses the same BROKER_URL and CONSUMER_ENABLED, so one switch turns all consuming on or off.
 
-Its own connection: /health reports WP3's. A message that fails (say the database is down) goes
-back to the broker and comes again 5 s later; an invalid one goes to `g1.tickets.dlq`.
+Its own connection: /health reports WP3's. A message that fails (say the database is down) gets
+WP4's treatment, like G2's: stored, retried with backoff and, after RETRY_MAX_ATTEMPTS attempts,
+dead-lettered for an admin (dlq.py; its retry loop is started with WP3's consumer, and runs
+these messages through ticket_holders/handler.py by their type, see routing.py). If even storing
+the failure fails, the message goes back to the broker and comes again 5 s later. An invalid one
+goes to `g1.tickets.dlq`.
 """
 
 import asyncio
 import logging
+from functools import partial
 from urllib.parse import urlsplit
 
 import aio_pika
 from aio_pika.exceptions import ChannelNotFoundEntity, ChannelPreconditionFailed
 from aiormq.exceptions import ChannelAccessRefused
 
+from review_service import dlq
 from review_service.config import settings
 from review_service.consumer import rabbitmq
 from review_service.db import SessionLocal
@@ -34,6 +40,13 @@ async def consume(body: bytes) -> None:
         await handler.handle(body, SessionLocal)
     except InvalidMessage as exc:
         raise rabbitmq.Unprocessable(f"invalid ticket message: {exc}") from exc
+
+
+async def process(delivery: rabbitmq.Delivery) -> None:
+    """Handle one delivery. A failure goes to WP4's retries (dlq.capture_failure)."""
+    await rabbitmq.process_one(
+        delivery, consume, on_failure=partial(dlq.capture_failure, sessions=SessionLocal)
+    )
 
 
 async def run(broker_url: str) -> None:
@@ -65,7 +78,7 @@ async def run(broker_url: str) -> None:
         )
         async with queue.iterator() as deliveries:
             async for delivery in deliveries:
-                await rabbitmq.process_one(delivery, consume)
+                await process(delivery)
 
 
 async def run_forever(broker_url: str, restart_delay: float = RESTART_DELAY) -> None:

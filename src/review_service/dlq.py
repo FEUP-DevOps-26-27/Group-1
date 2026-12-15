@@ -10,9 +10,11 @@ and none is redelivered forever:
 * An admin can list the dead letters, replay one (run it through the handler now) or discard it
   (`list_dead_letters`, `replay`, `discard`, behind `api/admin.py`).
 
-The handler is `consumer.handler.handle(body)`: it takes the raw message body, commits its own
-transaction and raises on failure. It is idempotent (`processed_messages`), so running a message
-again after a crash, a retry that was already applied, or a replay is harmless.
+It covers every message the service consumes from the broker: G2's EventCompleted and
+EventCancelled, and G3's TicketsIssued and TicketsCancelled. `routing.handle` runs a stored message
+through the handler of its type. A handler takes the raw message body, commits its own transaction
+and raises on failure. Both are idempotent, so running a message again after a crash, a retry that
+was already applied, or a replay is harmless.
 
 Backoff: after the n-th failed attempt the next one waits `base_delay * 2 ** (n - 1)`, i.e.
 30 s, 1 min, 2 min and 4 min with the defaults. It is computed from `last_failed_at` and
@@ -32,9 +34,9 @@ from uuid import UUID, uuid4
 from sqlalchemy import ColumnElement, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from review_service import routing
 from review_service.config import Settings, settings
 from review_service.consumer.handler import Outcome as HandlerOutcome
-from review_service.consumer.messages import InvalidMessage, parse
 from review_service.errors import ApiError
 from review_service.models import (
     DeadLetterMessage,
@@ -169,16 +171,16 @@ async def capture_failure(
     """
     error = _describe(exc)
     try:
-        message = parse(body)
+        message_id, type_ = routing.identify(body)
         payload = json.loads(body)
-    except InvalidMessage, ValueError:
+    except ValueError:  # includes both groups' InvalidMessage
         log.error("Dropping a message that is not valid (%s); body: %.500r", error, body)
         return Outcome.DROPPED
     async with sessions.begin() as session:
         return await record_failure(
             session,
-            message_id=message.message_id,
-            type=message.type,
+            message_id=message_id,
+            type=type_,
             payload=payload,
             error=error,
             policy=policy,

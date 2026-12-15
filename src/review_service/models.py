@@ -145,7 +145,8 @@ class MessageRetry(Base):
     __tablename__ = "message_retries"
 
     message_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    type: Mapped[str] = mapped_column(String(50))  # event.ended | event.cancelled
+    # EventCompleted | EventCancelled (G2), TicketsIssued | TicketsCancelled (G3)
+    type: Mapped[str] = mapped_column(String(50))
     payload: Mapped[dict[str, Any]]  # the whole message, as received
     attempts: Mapped[int] = mapped_column(SmallInteger, server_default="1")
     last_error: Mapped[str | None]
