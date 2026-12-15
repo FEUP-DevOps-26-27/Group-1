@@ -60,6 +60,23 @@ curl -X POST localhost:8000/api/v1/reviews -H "Authorization: Bearer $TOKEN" \
 
 The stand-ins use the same ports and users as G4's local platform, but fixed passwords: G4's are random, one per machine, in its `dcn_architecture/.env`. To try against theirs, use `make integration` ([below](#together-with-g4s-local-platform)) and get a token from its Gateway's `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
 
+### Who can't review, in production
+
+`make demo-rules` sends production, through G4's Gateway with tokens from G4's Users service, the requests our rules refuse, and prints each answer. The users are G4 accounts made for the demo: `UserNotLoggedIn@gmail.com` sends no token, `UserWithNoTickets@gmail.com` holds no ticket, and `reviewer=<email>` is someone who already reviewed something. It asks for their passwords (or reads `NO_TICKETS_PASSWORD` and `REVIEWER_PASSWORD`) and never prints a token.
+
+| Request | Answer |
+|---|---|
+| No token, through the Gateway / straight to us | 401 from G4's Gateway / `401 UNAUTHENTICATED` |
+| An Event that hasn't ended (PUBLISHED at G2) | `422 EVENT_NOT_ENDED` |
+| An Event G2 cancelled | `422 EVENT_CANCELLED` |
+| Rating 9, target `PLACE` | `400 VALIDATION_ERROR` |
+| An ended Event without a ticket (G3, through the Gateway) | `403 NOT_ATTENDEE` |
+| Edit or delete someone else's review | `403 NOT_AUTHOR` |
+| The dead-letter queue as a client | `403 FORBIDDEN` |
+| The reviewer reviews the same again | `409 ALREADY_REVIEWED` |
+
+Nothing is created or changed. The one request that could succeed, the ended Event, is skipped if G3 says the user holds a ticket for it. Each request's `X-Request-ID` starts with `demo-rules-`, and becomes its `request_id` in our logs, so searching Render's logs for `demo-rules` shows each one arrive and be refused (except the first, which G4's Gateway refuses itself).
+
 ### Together with G4's local platform
 
 `compose.integration.yaml` runs our service inside G4's local platform ([their repo](https://github.com/FEUP-DevOps-26-27/group4), cloned next to this one as `../group4`, or `G4_REPO=<path>`): their Gateway, Users service and RabbitMQ, plus our Postgres, migrations and API. Their Gateway forwards `/reviews` and `/ratings` to our container (`G1_URL` in `integration/g4.env`).
