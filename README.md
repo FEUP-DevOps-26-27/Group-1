@@ -105,8 +105,14 @@ Production is one free Render web service: the API, with the broker consumer ins
 | `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com`: the login keys, and G3's `/tickets/me` for attendance |
 | `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
+| `USERS_URL` | G4's direct Users URL, as in `config/dev.env` (see [Review invitation emails](#review-invitation-emails-wp5)) |
+| `USERS_SERVICE_KEY` | the key G4 sends privately |
+| `MAILTRAP_API_TOKEN`, `MAIL_FROM` | Mailtrap's token, and the sender: on a domain verified in Mailtrap, unless the emails stay in the Sandbox |
+| `MAILTRAP_SANDBOX_ID` | to keep the emails in that Mailtrap Sandbox instead of delivering them |
+| `MAILTRAP_REGION` | `global` only if the Mailtrap account isn't in the EU region (the default, `eu`) |
+| `REVIEW_LINK` | `https://d1ttfjw3d5itsj.cloudfront.net/events?event={eventId}`, the review link in the emails |
 
-Without `GATEWAY_URL`, every request that needs a login answers `503 AUTH_UNAVAILABLE`. Render sets `RENDER_EXTERNAL_URL` itself. `NEON_BRANCH` and `NEON_BRANCH_ID` (from `neon env pull`) aren't needed. `PYTHON_VERSION` is optional, because `.python-version` already says 3.14.
+Without `USERS_URL`, `USERS_SERVICE_KEY`, `MAILTRAP_API_TOKEN` and `MAIL_FROM`, no invitation email is sent, and the rest of the API works. Without `GATEWAY_URL`, every request that needs a login answers `503 AUTH_UNAVAILABLE`. Render sets `RENDER_EXTERNAL_URL` itself. `NEON_BRANCH` and `NEON_BRANCH_ID` (from `neon env pull`) aren't needed. `PYTHON_VERSION` is optional, because `.python-version` already says 3.14.
 
 - **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).
 - **Keep-alive.** Render spins a free service down after 15 minutes without requests, and waking it takes about a minute, longer than G4's Gateway waits. Render sets `RENDER_EXTERNAL_URL`, and with it the API requests its own `/health` every 10 minutes (`keepalive.py`), so it never goes idle.
