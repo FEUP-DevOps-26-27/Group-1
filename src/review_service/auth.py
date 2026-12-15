@@ -14,7 +14,7 @@ working when G4's keys can't be fetched (NFR1).
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Annotated, Any, Protocol
 from uuid import UUID
@@ -43,6 +43,7 @@ _bearer = HTTPBearer(
 class Identity:
     user_id: UUID
     role: Role
+    token: str = field(repr=False)  # forwarded when we call G3 for this user (clients/tickets.py)
 
 
 class SigningKeys(Protocol):
@@ -76,7 +77,8 @@ def current_user(
     except ValueError:
         raise ApiError("UNAUTHENTICATED", "The token's `sub` is not a user id") from None
     roles = {role.strip() for role in str(claims.get("roles", "")).split(",")}
-    return Identity(user_id=user_id, role=Role.ADMIN if ADMIN_ROLE in roles else Role.USER)
+    role = Role.ADMIN if ADMIN_ROLE in roles else Role.USER
+    return Identity(user_id=user_id, role=role, token=credentials.credentials)
 
 
 def _verify(token: str, keys: SigningKeys) -> dict[str, Any]:

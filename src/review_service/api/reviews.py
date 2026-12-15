@@ -70,14 +70,14 @@ async def create_review(
 
     # Attended (NFR4).
     try:
-        attended = await tickets.has_attended(body.event_id, user.user_id)
+        attended = await tickets.has_attended(body.event_id, user)
     except TicketsUnavailable as exc:
         raise ApiError(
             "TICKETS_UNAVAILABLE", "Tickets could not be reached to check attendance"
         ) from exc
     if not attended:
         raise ApiError(
-            "NOT_ATTENDEE", f"The user has no ticket validated for event {body.event_id}"
+            "NOT_ATTENDEE", f"The user held no ticket for event {body.event_id} until it ended"
         )
 
     review = models.Review(

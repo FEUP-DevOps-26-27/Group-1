@@ -77,8 +77,9 @@ services:
       timeout: 5s
       retries: 15
 
-  # A fake G3 Tickets on :8081. Its answers are the JSON files in mocks/tickets/mappings:
-  # every user attended, except two fixed userIds (see the README).
+  # A fake of G3's Ticketing as reached through G4's Gateway, on :8081 (TICKETS_URL in
+  # config/local.env). Its answers are the JSON files in mocks/tickets/mappings: the user attended
+  # every Event, except two fixed eventIds (see the README).
   tickets:
     image: wiremock/wiremock:3.13.2
     ports:

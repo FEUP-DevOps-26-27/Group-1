@@ -1,19 +1,16 @@
 {
-  "name": "Any other user attended: one ticket validated at the door",
+  "name": "Any other Event: the user held a ticket until it ended (G3 marked it EXPIRED)",
   "priority": 10,
   "request": {
     "method": "GET",
-    "urlPath": "/api/v1/tickets",
-    "queryParameters": {
-      "eventId": { "matches": ".+" },
-      "userId": { "matches": ".+" },
-      "status": { "equalTo": "VALIDATED" }
-    }
+    "urlPath": "/tickets/me",
+    "queryParameters": { "eventId": { "matches": ".+" } },
+    "headers": { "Authorization": { "matches": "Bearer .+" } }
   },
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
-    "body": "[{\"ticketId\": \"{{randomValue type='UUID'}}\", \"eventId\": \"{{request.query.eventId}}\", \"userId\": \"{{request.query.userId}}\", \"status\": \"VALIDATED\", \"validatedAt\": \"{{now}}\"}]",
+    "body": "{\"items\": [{\"ticketId\": \"{{randomValue type='UUID'}}\", \"reservationId\": \"{{randomValue type='UUID'}}\", \"status\": \"EXPIRED\"}], \"page\": 1, \"pageSize\": 100, \"total\": 1}",
     "transformers": ["response-template"]
   }
 }

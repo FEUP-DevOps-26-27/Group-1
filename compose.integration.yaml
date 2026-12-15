@@ -57,8 +57,8 @@ services:
       # Keys from the Gateway inside the network; G4's Users service signs tokens with this issuer.
       GATEWAY_URL: http://gateway:8080
       JWT_ISSUER: http://localhost:8080
-      # G3's Tickets isn't part of this stack: creating a review answers 503 TICKETS_UNAVAILABLE.
-      # Point it at a running Tickets to create reviews, e.g. TICKETS_URL=http://host.docker.internal:PORT
+      # Unset: attendance is checked through G4's Gateway (GATEWAY_URL), as in production. Without
+      # G3 in the stack, creating a review answers 503 TICKETS_UNAVAILABLE.
       TICKETS_URL: ${TICKETS_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
