@@ -83,10 +83,10 @@ poison: ## Publish a message the handler always fails on, to watch the retries a
 demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work: make demo-reads [docker=1]
 	$(if $(docker),GATEWAY_URL=http://gateway:8080) uv run --env-file config/local.env python scripts/demo_reads.py
 
-# Production, through G4's Gateway, as UserWithNoTickets@gmail.com (and reviewer=, for the 409):
+# Production, through G4's Gateway, as G4's demo accounts (their password: DEMO_PASSWORD in .env):
 # only requests that must be refused. Each one's X-Request-ID starts with demo-rules- (Render's logs).
 demo-rules: ## Who can't review, live: send production the requests our rules refuse: make demo-rules [reviewer=<email>]
-	uv run python scripts/demo_rules.py $(if $(reviewer),--reviewer $(reviewer))
+	uv run $(if $(wildcard .env),--env-file .env) python scripts/demo_rules.py $(if $(reviewer),--reviewer $(reviewer))
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
 traffic: ## Send a mix of requests for a minute, to watch Grafana move: make traffic [seconds=60] [rate=10]

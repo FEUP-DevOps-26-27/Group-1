@@ -1,7 +1,7 @@
 """Who can't review: send production the requests our rules refuse, as real G4 users.
 
-    make demo-rules                          # asks for the no-tickets user's password
-    make demo-rules reviewer=<your email>    # also "already reviewed", as you (asks your password)
+    make demo-rules                       # DEMO_PASSWORD from .env, or it asks for it
+    make demo-rules reviewer=<email>      # another user who already reviewed something
 
 Each request goes through G4's Gateway with a login token from G4's Users service, like the
 frontend's, and carries an X-Request-ID starting with `demo-rules-`. That ID is the request_id
@@ -9,8 +9,9 @@ in our logs, so search Render's logs for "demo-rules" to see each request arrive
 
 Nothing is created or changed: every request must be refused. The one that could succeed, an
 ended Event the user might hold a ticket for, is checked with G3 first and skipped if they do.
-Passwords are asked for, or read from NO_TICKETS_PASSWORD and REVIEWER_PASSWORD. No token is
-printed. It exits with 1 if any answer isn't the expected one.
+The demo accounts share one password: DEMO_PASSWORD (in the git-ignored .env, which `make
+demo-rules` reads), or it asks for it once. No token is printed. It exits with 1 if any answer
+isn't the expected one.
 """
 
 import argparse
@@ -29,6 +30,7 @@ GATEWAY = "https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com"
 SERVICE = "https://reviews-service-fhmv.onrender.com/api/v1"
 NOT_LOGGED_IN = "UserNotLoggedIn@gmail.com"  # a G4 account that sends no token
 NO_TICKETS = "UserWithNoTickets@gmail.com"  # a G4 account with no ticket for any Event
+REVIEWER = "johndevops@gmail.com"  # a G4 account that has reviewed something (for the 409)
 CANCELLED_EVENT = "5545eeca-7072-43c4-9245-ad8ae15fdd96"  # created and cancelled at G2 for the demo
 HELD_TO_THE_END = {"VALID", "EXPIRED"}  # tickets that count as attending (clients/tickets.py)
 
@@ -46,8 +48,15 @@ class User:
         return "admin" in self.roles
 
 
-def log_in(http: httpx.Client, email: str, password_env: str) -> User:
-    password = os.environ.get(password_env) or getpass(f"G4 password for {email}: ")
+def demo_password() -> str:
+    """The demo accounts' shared password: DEMO_PASSWORD, or asked for once."""
+    if not os.environ.get("DEMO_PASSWORD"):
+        os.environ["DEMO_PASSWORD"] = getpass("The demo accounts' G4 password: ")
+    return os.environ["DEMO_PASSWORD"]
+
+
+def log_in(http: httpx.Client, email: str) -> User:
+    password = demo_password()
     resp = http.post(f"{GATEWAY}/users/login", json={"email": email, "password": password})
     if resp.status_code != 200:
         sys.exit(
@@ -94,13 +103,13 @@ def review(event_id: str, target: str = "EVENT", rating: int = 5) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--no-tickets", default=NO_TICKETS, help="a user with no ticket at all")
-    parser.add_argument("--reviewer", help="a user who already reviewed something (for the 409)")
+    parser.add_argument("--reviewer", default=REVIEWER, help="a user who has reviewed something")
     parser.add_argument("--cancelled-event", default=CANCELLED_EVENT, help="an Event G2 cancelled")
     args = parser.parse_args()
 
     with httpx.Client(timeout=60) as http:  # Render's free instance may be waking up
-        no_tickets = log_in(http, args.no_tickets, "NO_TICKETS_PASSWORD")
-        reviewer = log_in(http, args.reviewer, "REVIEWER_PASSWORD") if args.reviewer else None
+        no_tickets = log_in(http, args.no_tickets)
+        reviewer = log_in(http, args.reviewer)
         everyone = http.get(f"{GATEWAY}/reviews").json()
         published = [
             e["eventId"]
@@ -212,19 +221,13 @@ def main() -> int:
                 no_tickets,
             )
 
-        check.section("Already reviewed")
-        mine = (
-            http.get(f"{GATEWAY}/reviews", params={"userId": reviewer.id}).json()
-            if reviewer
-            else []
-        )
-        if not reviewer:
-            check.skip("make demo-rules reviewer=<email of a user with a review>")
-        elif not mine:
-            check.skip(f"{reviewer.email} has no review yet")
+        check.section(f"Already reviewed ({reviewer.email})")
+        mine = http.get(f"{GATEWAY}/reviews", params={"userId": reviewer.id}).json()
+        if not mine:
+            check.skip(f"{reviewer.email} has no review yet: write one in the frontend first")
         else:
             check.expect(
-                f"{reviewer.email} reviews the same again ({mine[0]['target']})",
+                f"review the same again ({mine[0]['target']} of {mine[0]['eventId'][:8]}…)",
                 409,
                 "POST",
                 f"{GATEWAY}/reviews",
