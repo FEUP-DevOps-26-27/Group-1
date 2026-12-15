@@ -7,6 +7,9 @@ in 2100, so a job running on the same database never touches them.
 
 import asyncio
 import logging
+import os
+import subprocess
+import sys
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -15,6 +18,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
@@ -29,7 +33,7 @@ from review_service.clients.notifications import (
     NotificationsUnavailable,
 )
 from review_service.clients.users import UsersClient
-from review_service.config import settings, sqlalchemy_url
+from review_service.config import Settings, settings, sqlalchemy_url
 from review_service.invitations import InvitationJob, Outcome, RunReport, review_link
 from review_service.models import (
     EventStatus,
@@ -613,3 +617,29 @@ def test_it_can_be_switched_off(email_settings: None, monkeypatch: pytest.Monkey
     monkeypatch.setattr(settings, "invitations_enabled", False)
 
     assert invitations.start() == []
+
+
+# ---- The invite time's delay (INVITATIONS_DELAY_MIN) --------------------------------------------
+
+
+def test_the_invite_delay_is_2_hours_unless_set() -> None:
+    """An Event's invite time is 2 h after it ended (report §5.1), unless INVITATIONS_DELAY_MIN
+    says otherwise, say 5 minutes for a demo in production; the consumer reads it at startup."""
+    from review_service.consumer.handler import INVITE_DELAY
+
+    assert Settings().invitations_delay_min == 120
+    assert str(INVITE_DELAY) == "2:00:00"
+    script = "from review_service.consumer.handler import INVITE_DELAY; print(INVITE_DELAY)"
+    run = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "INVITATIONS_DELAY_MIN": "5"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert run.stdout.strip() == "0:05:00"
+
+
+def test_the_invite_delay_cant_be_negative() -> None:
+    with pytest.raises(ValidationError):
+        Settings(invitations_delay_min=-1)

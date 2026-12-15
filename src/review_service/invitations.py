@@ -2,10 +2,10 @@
 
 Each run has two steps:
 
-1. Invite. For each ENDED Event whose invite time has come (`invite_after`, 2 h after it ended, set
-   by WP3's consumer) and whose invitations aren't done, its attendees (`ticket_holders`, #26),
-   except its promoter, each get a PENDING invitation, and the Event is marked `invites_done`, in
-   one transaction. Cancelled Events are never picked up.
+1. Invite. For each ENDED Event whose invite time has come (`invite_after`, INVITATIONS_DELAY_MIN
+   after it ended, 2 h by default, set by WP3's consumer) and whose invitations aren't done, its
+   attendees (`ticket_holders`, #26), except its promoter, each get a PENDING invitation, and the
+   Event is marked `invites_done`, in one transaction. Cancelled Events are never picked up.
 2. Send. Each PENDING invitation is emailed (clients/notifications.py, #27) and marked SENT. It is
    SKIPPED instead when the attendee has reviewed the Event by then, the Event was cancelled
    meanwhile, or G4 no longer has the user. A failed email stays PENDING and is tried again on the
