@@ -139,6 +139,7 @@ Production is one free Render web service: the API, with the broker consumer ins
 | `MAILTRAP_REGION` | `global` only if the Mailtrap account isn't in the EU region (the default, `eu`) |
 | `REVIEW_LINK` | `https://d1ttfjw3d5itsj.cloudfront.net/events?event={eventId}`, the review link in the emails |
 | `INVITATIONS_DELAY_MIN`, `INVITATIONS_INTERVAL_S` | optional: how many minutes after an Event ends its attendees are invited (read from #75 on), and how often the invitation job runs, in seconds (see [Review invitation job](#review-invitation-job-wp5)) |
+| `RETRY_MAX_ATTEMPTS`, `RETRY_BASE_DELAY_S`, `RETRY_POLL_S` | optional: how many failed attempts a message gets before it goes to the dead-letter table (5), the seconds before its first retry, doubled after each failure (30), and how often the retry loop looks for due messages, in seconds (10). With 5 and 2 a failing message is dead-lettered in about 2 minutes instead of 7.5, which is what a live demo needs (see [Retries and dead-letter queue](#retries-and-dead-letter-queue-wp4)) |
 
 Without `USERS_URL`, `USERS_SERVICE_KEY`, `MAILTRAP_API_TOKEN` and `MAIL_FROM`, no invitation email is sent, and the rest of the API works. Without `GATEWAY_URL`, every request that needs a login answers `503 AUTH_UNAVAILABLE`. Render sets `RENDER_EXTERNAL_URL` itself. `NEON_BRANCH` and `NEON_BRANCH_ID` (from `neon env pull`) aren't needed. `PYTHON_VERSION` is optional, because `.python-version` already says 3.14.
 
