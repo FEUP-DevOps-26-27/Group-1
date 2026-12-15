@@ -7,15 +7,18 @@
     make publish type=invalid                        # malformed → IGNORED
     make poison                                      # always fails: retries, then dead letter
 
-It publishes as G2 would on G4's broker: as G2's user (g2-events, with its local password from G4's
-local platform), to G2's existing `events` exchange, a persistent message with the type as routing
-key, and it waits for the broker's confirmation. Only to the local broker: other groups consume the
-real one (G3 refunds on EventCancelled).
+It publishes as G2 would on G4's broker: as G2's user (g2-events), to G2's existing `events`
+exchange, a persistent message with the type as routing key, and it waits for the broker's
+confirmation. The password is MQ_G2_EVENTS_PASSWORD, as G4's dcn_architecture/.env names it
+(`make publish g4=1` reads that file, for G4's local platform), else our stand-in's in
+compose.yaml. Only to the local broker: other groups consume the real one (G3 refunds on
+EventCancelled).
 """
 
 import argparse
 import asyncio
 import json
+import os
 import secrets
 import sys
 from datetime import UTC, datetime
@@ -23,13 +26,15 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import aio_pika
-from aio_pika.exceptions import DeliveryError
+from aio_pika.exceptions import DeliveryError, ProbableAuthenticationError
 
 from review_service.config import settings
 from review_service.consumer.messages import EVENT_CANCELLED, EVENT_COMPLETED
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
-G2_USER, G2_LOCAL_PASSWORD = "g2-events", "local-g2-events-password"  # G4's local broker
+G2_USER = "g2-events"
+# G4's local platform has a random one, in its .env; our stand-in in compose.yaml, this one.
+G2_PASSWORD = os.environ.get("MQ_G2_EVENTS_PASSWORD", "local-g2-events-password")
 
 
 def build(args: argparse.Namespace) -> tuple[str, dict]:
@@ -95,7 +100,7 @@ def main() -> int:
     if broker.hostname not in LOCAL_HOSTS:
         sys.exit(f"Refusing to publish fake G2 messages to {broker.hostname}: use ENV=local.")
     host = f"{broker.hostname}:{broker.port or 5672}"
-    url = broker._replace(netloc=f"{G2_USER}:{G2_LOCAL_PASSWORD}@{host}").geturl()
+    url = broker._replace(netloc=f"{G2_USER}:{G2_PASSWORD}@{host}").geturl()
 
     routing_key, body = build(args)
     trace_id = secrets.token_hex(16)
@@ -107,6 +112,11 @@ def main() -> int:
             f"Not delivered: no queue is bound to exchange {settings.broker_exchange!r} for "
             f"{routing_key!r}, so RabbitMQ would have dropped it. Run `make consume` once (it "
             "declares and binds our queue), then publish again."
+        )
+    except ProbableAuthenticationError:
+        sys.exit(
+            f"The broker refused {G2_USER}'s password. G4's local platform (`make integration`) "
+            "has its own, in its .env: `make publish ENV=local g4=1`."
         )
 
     print(f"Published {routing_key} to exchange {settings.broker_exchange!r}, confirmed:")

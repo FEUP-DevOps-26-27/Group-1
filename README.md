@@ -58,16 +58,43 @@ curl -X POST localhost:8000/api/v1/reviews -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"eventId": "<an ended event>", "target": "EVENT", "rating": 5}'
 ```
 
-The stand-ins use the same ports, users and passwords as G4's local platform (their repo: `docker compose up -d --build`). To try against theirs, `docker compose stop gateway rabbitmq`, start it with `G1_URL=http://host.docker.internal:8000/api/v1`, and get a token from its `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
+The stand-ins use the same ports and users as G4's local platform, but fixed passwords: G4's are random, one per machine, in its `dcn_architecture/.env`. To try against theirs, use `make integration` ([below](#together-with-g4s-local-platform)) and get a token from its Gateway's `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
+
+### Who can't review, in production
+
+`make demo-rules` sends production, through G4's Gateway with tokens from G4's Users service, the requests our rules refuse, and prints each answer. The users are G4 accounts made for the demo: `UserNotLoggedIn@gmail.com` sends no token, `UserWithNoTickets@gmail.com` holds no ticket, and `johndevops@gmail.com` (or `reviewer=<email>`) has already reviewed something. They share one password, `DEMO_PASSWORD` in the git-ignored `.env` (see `.env.example`); unset, it asks for it. No token is printed.
+
+| Request | Answer |
+|---|---|
+| No token, through the Gateway / straight to us | 401 from G4's Gateway / `401 UNAUTHENTICATED` |
+| An Event that hasn't ended (PUBLISHED at G2) | `422 EVENT_NOT_ENDED` |
+| An Event G2 cancelled | `422 EVENT_CANCELLED` |
+| Rating 9, target `PLACE` | `400 VALIDATION_ERROR` |
+| An ended Event without a ticket (G3, through the Gateway) | `403 NOT_ATTENDEE` |
+| Edit or delete someone else's review | `403 NOT_AUTHOR` |
+| The dead-letter queue as a client | `403 FORBIDDEN` |
+| The reviewer reviews the same again | `409 ALREADY_REVIEWED` |
+
+Nothing is created or changed. The one request that could succeed, the ended Event, is skipped if G3 says the user holds a ticket for it. Each request's `X-Request-ID` starts with `demo-rules-`, and becomes its `request_id` in our logs, so searching Render's logs for `demo-rules` shows each one arrive and be refused (except the first, which G4's Gateway refuses itself).
 
 ### Together with G4's local platform
 
 `compose.integration.yaml` runs our service inside G4's local platform ([their repo](https://github.com/FEUP-DevOps-26-27/group4), cloned next to this one as `../group4`, or `G4_REPO=<path>`): their Gateway, Users service and RabbitMQ, plus our Postgres, migrations and API. Their Gateway forwards `/reviews` and `/ratings` to our container (`G1_URL` in `integration/g4.env`).
 
+G4's platform has no fixed passwords: once, in G4's repo, `node dcn_architecture/scripts/init-secrets.mjs` (Node.js 22+) writes its `dcn_architecture/.env` (git-ignored), with a random password for each database and broker user, ours included. `compose.integration.yaml` reads them from there, as G4's own `compose.integration.yaml` does: our block is `integration/g1.yaml`, with the same variables as G4's copy of it.
+
 ```sh
+(cd ../group4 && node dcn_architecture/scripts/init-secrets.mjs)   # once
 make down          # it uses the same host ports
 make integration      # G4's Gateway on http://localhost:8080, our API on http://localhost:8001
 make integration-down
+```
+
+To publish as G2 and G3 into G4's broker, the scripts need those groups' passwords from the same file:
+
+```sh
+make publish ENV=local g4=1 type=completed
+uv run --env-file config/local.env --env-file ../group4/dcn_architecture/.env python scripts/ticket_holders.py issued --event <eventId> --user <userId>
 ```
 
 Two settings make it fit G4's platform: `JWT_ISSUER=http://localhost:8080`, because their Users service signs tokens with that issuer while we fetch the keys from `http://gateway:8080` inside Docker; and the request ID, which their Gateway sends as `X-Correlation-ID`: we use it as our `request_id`, so one ID shows up in their Gateway's log and in ours. Attendance is checked through their Gateway, so creating a review answers `503 TICKETS_UNAVAILABLE` unless G3's Ticketing runs in the stack too.
@@ -101,10 +128,19 @@ Production is one free Render web service: the API, with the broker consumer ins
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Neon `production` (from `.env.prod`) |
-| `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com` |
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | both the pooled URL of `reviews_api` on Neon `production` (see [Least-privilege database user](#least-privilege-database-user-wp6)), not the owner's from `.env.prod` |
+| `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com`: the login keys, and G3's `/tickets/me` for attendance |
 | `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
+| `USERS_URL` | G4's direct Users URL, as in `config/dev.env` (see [Review invitation emails](#review-invitation-emails-wp5)) |
+| `USERS_SERVICE_KEY` | the key G4 sends privately |
+| `MAILTRAP_API_TOKEN`, `MAIL_FROM` | Mailtrap's token, and the sender: on a domain verified in Mailtrap, unless the emails stay in the Sandbox |
+| `MAILTRAP_SANDBOX_ID` | to keep the emails in that Mailtrap Sandbox instead of delivering them |
+| `MAILTRAP_REGION` | `global` only if the Mailtrap account isn't in the EU region (the default, `eu`) |
+| `REVIEW_LINK` | `https://d1ttfjw3d5itsj.cloudfront.net/events?event={eventId}`, the review link in the emails |
+| `INVITATIONS_DELAY_MIN`, `INVITATIONS_INTERVAL_S` | optional: how many minutes after an Event ends its attendees are invited (read from #75 on), and how often the invitation job runs, in seconds (see [Review invitation job](#review-invitation-job-wp5)) |
+
+Without `USERS_URL`, `USERS_SERVICE_KEY`, `MAILTRAP_API_TOKEN` and `MAIL_FROM`, no invitation email is sent, and the rest of the API works. Without `GATEWAY_URL`, every request that needs a login answers `503 AUTH_UNAVAILABLE`. Render sets `RENDER_EXTERNAL_URL` itself. `NEON_BRANCH` and `NEON_BRANCH_ID` (from `neon env pull`) aren't needed. `PYTHON_VERSION` is optional, because `.python-version` already says 3.14.
 
 - **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).
 - **Keep-alive.** Render spins a free service down after 15 minutes without requests, and waking it takes about a minute, longer than G4's Gateway waits. Render sets `RENDER_EXTERNAL_URL`, and with it the API requests its own `/health` every 10 minutes (`keepalive.py`), so it never goes idle.
@@ -161,7 +197,7 @@ In `docker compose`, `migrate` runs `scripts/db_app_user.py` after the migration
 
 **On Neon (production and dev), once, by someone with access:** migration `0005` already creates `reviews_app` there when migrate.yml runs after the merge. Then:
 
-1. In the Neon console, create a role for the API on the branch (e.g. `reviews_api`), and in the SQL editor run `GRANT reviews_app TO reviews_api;`.
+1. In the Neon console's SQL editor, on the branch, as `neondb_owner`, run `CREATE ROLE reviews_api LOGIN PASSWORD '<password>';` and then `GRANT reviews_app TO reviews_api;`. Don't use the console's "Create role" button: Neon adds those roles to `neon_superuser`, which can write every table and create roles. A hex password (`openssl rand -hex 24`) needs no escaping in the URL.
 2. On Render, set `DATABASE_URL` to that role's pooled connection string. Keep `DATABASE_URL_UNPOOLED` (owner) only in GitHub's secrets for migrate.yml; the API on Render doesn't need it, so it can hold the same value as `DATABASE_URL`.
 3. Check `/health` and a review write.
 
@@ -174,6 +210,14 @@ The timing comes from three optional variables (see `.env.example`): `RETRY_MAX_
 ```sh
 RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 make local     # terminal 1: the API, with the consumer and the retry loop
 make poison ENV=local                              # terminal 2
+```
+
+With the API in Docker (`make stack`), `compose.yaml` passes the same variables from the shell to the container:
+
+```sh
+RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 docker compose up -d api   # recreates only the API, with the short delay
+make poison ENV=local
+docker compose up -d api                                       # back to the defaults
 ```
 
 Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
@@ -257,14 +301,14 @@ Attendees get one email inviting them to review the Event (FR6), sent in two ste
 
 Any other failure (G4 or Mailtrap down, too slow, refusing, or not configured) raises `NotificationsUnavailable`, so the caller can try again later.
 
-Locally, `make up` starts a G4 Users stand-in on :8082, where G4's local platform has its direct Users URL, with the same key, `local-dev-service-key`: every user is "Demo User", `user-<userId>@dcn.local`, except `00000000-0000-0000-0000-000000000404`, deleted. The Mailtrap token is secret, so it comes from the shell (or, for `docker compose`, a git-ignored `.env`). To send one by hand into our Sandbox:
+Locally, `make up` starts a G4 Users stand-in on :8082, where G4's local platform has its direct Users URL, with a fixed key, `local-dev-service-key`: every user is "Demo User", `user-<userId>@dcn.local`, except `00000000-0000-0000-0000-000000000404`, deleted. The Mailtrap token is secret, so it comes from the shell (or, for `docker compose`, a git-ignored `.env`). To send one by hand into our Sandbox:
 
 ```sh
 make up
 MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/send_invitation.py 6b0f6a5e-2c1d-4e8b-9a37-5d2f1c0b7e41
 ```
 
-With G4's local platform instead (its `users-direct` on :8082, key `local-dev-service-key`), register a user through its Gateway (`POST /users/register`) and pass that user's id: the email carries the address G4 holds.
+With G4's local platform instead (its `users-direct` on :8082), set `USERS_SERVICE_KEY` to the `SERVICE_KEY` in its `dcn_architecture/.env`, register a user through its Gateway (`POST /users/register`) and pass that user's id: the email carries the address G4 holds.
 
 In production, set in Render: `USERS_URL` (G4's direct Users URL, as in `config/dev.env`), `USERS_SERVICE_KEY` (sent privately by G4), `MAILTRAP_API_TOKEN`, `MAIL_FROM`, `MAILTRAP_REGION=global` if the Mailtrap account isn't in the EU region and, to keep the emails in the Sandbox, `MAILTRAP_SANDBOX_ID`. Unset, no email is sent and the rest of the API is unaffected.
 
@@ -310,7 +354,7 @@ make local                                   # terminal 1: the Docker services a
 
 # terminal 2: an Event that ended, with 5 attendees
 E=$(uuidgen)
-make publish type=completed event=$E
+make publish ENV=local type=completed event=$E
 for i in 1 2 3 4 5; do uv run --env-file config/local.env python scripts/ticket_holders.py issued --event $E --user $(uuidgen); done
 
 docker compose stop users                    # G4's Users service goes down

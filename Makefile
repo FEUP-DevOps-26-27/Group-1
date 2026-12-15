@@ -9,9 +9,15 @@ ENV ?= dev
 BRANCH := $(if $(filter prod,$(ENV)),production,dev)
 RUN := uv run --env-file config/$(ENV).env $(if $(filter local,$(ENV)),,--env-file .env.$(ENV))
 NOT_PROD = $(if $(filter prod,$(ENV)),$(error Not with ENV=prod: production runs where it's deployed))
+# G4's repo, for `make integration` (../group4, or G4_REPO=<path>). Its local platform has a random
+# password per broker user, in its dcn_architecture/.env: g4=1 makes `make publish` and `make poison`
+# publish there, as G2, with G2's (`make publish ENV=local g4=1`).
+G4_REPO ?= ../group4
+G4_SECRETS := $(G4_REPO)/dcn_architecture/.env
+G4_ENV = $(if $(g4),--env-file $(G4_SECRETS))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison demo-reads token migrate migration \
+.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison demo-reads demo-rules token migrate migration \
 	downgrade psql \
 	reset-dev traffic test coverage lint format openapi clean
 
@@ -49,12 +55,13 @@ reset-local: ## Stop the Docker services and delete their volumes (local data, q
 logs: ## Follow the API container's logs (`make stack`)
 	docker compose logs -f api
 
-# G4's repo cloned next to this one (../group4), or G4_REPO=<path>. Same host ports as `make stack`.
+# Same host ports as `make stack`. The passwords come from G4's dcn_architecture/.env.
 integration: ## Run G1 inside G4's local platform (their Gateway on :8080, ours on :8001); `make down` first
-	docker compose -f compose.integration.yaml up -d --build --wait gateway g1-reviews
+	@test -f $(G4_SECRETS) || { echo "No $(G4_SECRETS): run \`node dcn_architecture/scripts/init-secrets.mjs\` in $(G4_REPO) first."; exit 1; }
+	G4_REPO=$(G4_REPO) docker compose -f compose.integration.yaml up -d --build --wait gateway g1-reviews
 
 integration-down: ## Stop the G4 integration stack (its data is kept)
-	docker compose -f compose.integration.yaml down
+	G4_REPO=$(G4_REPO) docker compose -f compose.integration.yaml down
 
 api: ## Run the API with auto-reload on :8000 (the broker consumer runs inside it)
 	$(NOT_PROD)$(RUN) fastapi dev
@@ -65,15 +72,21 @@ run: ## Run the API in production mode (the broker consumer runs inside it)
 consume: ## Run a broker consumer in its own process (the API already runs one)
 	$(NOT_PROD)$(RUN) python -m review_service.consumer
 
-publish: ## Publish a sample G2 message: make publish type=completed|cancelled|invalid [event= place= promoter= msg=]
-	$(RUN) python scripts/publish.py $(or $(type),completed) $(if $(event),--event $(event)) \
+publish: ## Publish a sample G2 message: make publish type=completed|cancelled|invalid [event= place= promoter= msg=] [g4=1]
+	$(RUN) $(G4_ENV) python scripts/publish.py $(or $(type),completed) $(if $(event),--event $(event)) \
 		$(if $(place),--place $(place)) $(if $(msg),--msg $(msg)) $(if $(promoter),--promoter $(promoter))
 
 poison: ## Publish a message the handler always fails on, to watch the retries and the dead-letter queue
-	$(RUN) python scripts/publish.py poison
+	$(RUN) $(G4_ENV) python scripts/publish.py poison
 
-demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work (needs `make local`)
-	uv run --env-file config/local.env python scripts/demo_reads.py
+# docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
+demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work: make demo-reads [docker=1]
+	$(if $(docker),GATEWAY_URL=http://gateway:8080) uv run --env-file config/local.env python scripts/demo_reads.py
+
+# Production, through G4's Gateway, as G4's demo accounts (their password: DEMO_PASSWORD in .env):
+# only requests that must be refused. Each one's X-Request-ID starts with demo-rules- (Render's logs).
+demo: ## Who can't review, live: send production the requests our rules refuse: make demo-rules [reviewer=<email> reviewed=<eventId>]
+	uv run $(if $(wildcard .env),--env-file .env) python scripts/demo_rules.py $(if $(reviewer),--reviewer $(reviewer)) $(if $(reviewed),--reviewed-event $(reviewed))
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
 traffic: ## Send a mix of requests for a minute, to watch Grafana move: make traffic [seconds=60] [rate=10]
