@@ -32,6 +32,7 @@ NOT_LOGGED_IN = "UserNotLoggedIn@gmail.com"  # a G4 account that sends no token
 NO_TICKETS = "UserWithNoTickets@gmail.com"  # a G4 account with no ticket for any Event
 REVIEWER = "johndevops@gmail.com"  # a G4 account that has reviewed something (for the 409)
 CANCELLED_EVENT = "5545eeca-7072-43c4-9245-ad8ae15fdd96"  # created and cancelled at G2 for the demo
+REVIEWED_EVENT = "e9de885e-99f9-4f7b-a507-137bc5937995"  # ended at G2, reviewed by REVIEWER
 HELD_TO_THE_END = {"VALID", "EXPIRED"}  # tickets that count as attending (clients/tickets.py)
 
 
@@ -105,6 +106,9 @@ def main() -> int:
     parser.add_argument("--no-tickets", default=NO_TICKETS, help="a user with no ticket at all")
     parser.add_argument("--reviewer", default=REVIEWER, help="a user who has reviewed something")
     parser.add_argument("--cancelled-event", default=CANCELLED_EVENT, help="an Event G2 cancelled")
+    parser.add_argument(
+        "--reviewed-event", default=REVIEWED_EVENT, help="one the reviewer reviewed"
+    )
     args = parser.parse_args()
 
     with httpx.Client(timeout=60) as http:  # Render's free instance may be waking up
@@ -223,6 +227,8 @@ def main() -> int:
 
         check.section(f"Already reviewed ({reviewer.email})")
         mine = http.get(f"{GATEWAY}/reviews", params={"userId": reviewer.id}).json()
+        # Their review of --reviewed-event (the Event's own first), else any of theirs.
+        mine.sort(key=lambda r: (r["eventId"] != args.reviewed_event, r["target"] != "EVENT"))
         if not mine:
             check.skip(f"{reviewer.email} has no review yet: write one in the frontend first")
         else:
