@@ -107,7 +107,7 @@ async def test_completed_opens_the_event_for_reviews(sessions: Sessions, g2: G2)
     assert row.status == EventStatus.ENDED
     assert row.venue_id == place_id
     assert row.changed_at == COMPLETED_AT
-    assert row.invite_after == COMPLETED_AT + timedelta(minutes=5)
+    assert row.invite_after == COMPLETED_AT + timedelta(hours=2)
     assert row.invites_done is False
     assert row.promoter_user_id is None  # G2 doesn't send it yet
     assert await was_processed(sessions, msg)

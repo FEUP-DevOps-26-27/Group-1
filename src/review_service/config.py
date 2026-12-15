@@ -71,11 +71,11 @@ class Settings(BaseSettings):
     # frontend opens an Event with its review form at /events?event={eventId}. Unset: the email
     # has no link. Nobody is emailed more than INVITATIONS_MAX_AGE_DAYS after an Event's invite
     # time (say the job was off): older Events are marked done. The tests switch the job off.
-    # An Event's invite time is INVITATIONS_DELAY_MIN after it ended; set when G2's EventCompleted
-    # is consumed, so a new value applies to Events that end from then on.
+    # An Event's invite time is INVITATIONS_DELAY_MIN after it ended (report §5.1: 2 h); set when
+    # G2's EventCompleted is consumed, so a new value applies to Events that end from then on.
     invitations_enabled: bool = True
-    invitations_delay_min: float = Field(5.0, ge=0)
-    invitations_interval_s: float = 60.0
+    invitations_delay_min: float = Field(120.0, ge=0)
+    invitations_interval_s: float = 600.0
     invitations_max_age_days: float = 7.0
     review_link: str | None = None
 
