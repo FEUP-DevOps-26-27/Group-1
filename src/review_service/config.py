@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     mailtrap_region: Literal["eu", "global"] = "eu"
     mail_from: str | None = None
     mail_timeout_s: float = 10.0
+    # Circuit breakers on G4's Users service and Mailtrap (#28, clients/breaker.py): after
+    # CIRCUIT_FAILURE_THRESHOLD failures in a row, calls fail at once for CIRCUIT_OPEN_S seconds
+    # and the invitation job waits for its next run without using any attempts; then one trial
+    # call closes the circuit if it works. USERS_TIMEOUT_S and MAIL_TIMEOUT_S are each call's
+    # deadline.
+    circuit_failure_threshold: int = 3
+    circuit_open_s: float = 60.0
     # The review invitation job (WP5, invitations.py), in the API process: a run at startup, then
     # every INVITATIONS_INTERVAL_S. It needs the settings above; without them it doesn't start.
     # REVIEW_LINK is the page where an attendee reviews the Event, with {eventId} in it: G4's

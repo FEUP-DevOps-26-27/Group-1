@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -20,7 +21,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from review_service import invitations
-from review_service.clients.notifications import NoSuchUser, NotificationsUnavailable
+from review_service.clients.breaker import CircuitBreaker
+from review_service.clients.email import MailtrapSender
+from review_service.clients.notifications import (
+    NoSuchUser,
+    Notifications,
+    NotificationsUnavailable,
+)
+from review_service.clients.users import UsersClient
 from review_service.config import settings, sqlalchemy_url
 from review_service.invitations import InvitationJob, Outcome, RunReport, review_link
 from review_service.models import (
@@ -41,9 +49,11 @@ LINK = "https://front.test/events?event={eventId}"
 
 class FakeMailer:
     """Accepts every email, except to `failing` users (Mailtrap down), `unknown` users (deleted
-    at G4) and `broken` users (a bug). `calls` records every email asked for."""
+    at G4) and `broken` users (a bug), and none while `circuit_open`. `calls` records every email
+    asked for."""
 
     def __init__(self) -> None:
+        self.circuit_open = False
         self.failing: set[UUID] = set()
         self.unknown: set[UUID] = set()
         self.broken: set[UUID] = set()
@@ -55,6 +65,8 @@ class FakeMailer:
     ) -> None:
         self.calls.append((user_id, event_id, review_url))
         await asyncio.sleep(self.delay)
+        if self.circuit_open:
+            raise NotificationsUnavailable("G4 Users circuit is open", attempted=False)
         if user_id in self.unknown:
             raise NoSuchUser(f"G4 has no user {user_id}")
         if user_id in self.failing:
@@ -400,6 +412,98 @@ def test_two_runs_at_once_send_each_invitation_once(h: Harness) -> None:
 
     assert sorted(h.mailer.emailed()) == sorted(attendees)
     assert set(h.invitations(event).values()) == {(Status.SENT, 1)}
+
+
+# ---------------------------------------------------------------- Circuit breakers (#28)
+
+
+def test_while_a_circuit_is_open_the_run_stops_without_using_attempts(
+    h: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    ana, rui = uuid4(), uuid4()
+    event = h.event(ana, rui)
+    h.mailer.circuit_open = True
+
+    with caplog.at_level(logging.WARNING):
+        report = h.run(T0)
+
+    assert (report.waiting, report.outcomes) == (2, {})
+    assert h.invitations(event) == {ana: (Status.PENDING, 0), rui: (Status.PENDING, 0)}
+    assert len(h.mailer.calls) == 1  # the run stopped at the first
+    assert "stopped until the next run: G4 Users circuit is open. 2 invitation(s) wait" in (
+        caplog.text
+    )
+
+    h.mailer.circuit_open = False
+    assert h.run(LATER).outcomes == {Outcome.SENT: 2}
+    assert h.invitations(event) == {ana: (Status.SENT, 1), rui: (Status.SENT, 1)}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_an_outage_of_g4_users_costs_three_attempts_then_none(h: Harness) -> None:
+    """The job with the real clients and breakers; G4's Users service answers 503, then works."""
+    users_up, users_requests, emails = False, [], []
+
+    def g4(request: httpx.Request) -> httpx.Response:
+        users_requests.append(request)
+        if not users_up:
+            return httpx.Response(503, json={"detail": "Service Unavailable"})
+        user = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(200, json={"user_id": user, "name": "Ana", "email": "a@b.org"})
+
+    def mailtrap(request: httpx.Request) -> httpx.Response:
+        emails.append(request)
+        return httpx.Response(200, json={"success": True, "message_ids": ["m"]})
+
+    clock = Clock()
+
+    def breaker(name: str) -> CircuitBreaker:
+        return CircuitBreaker(name, failure_threshold=3, open_for=60, clock=clock)
+
+    notifications = Notifications(
+        UsersClient(
+            "https://users.test",
+            "key",
+            breaker=breaker("G4 Users"),
+            transport=httpx.MockTransport(g4),
+        ),
+        MailtrapSender(
+            "token",
+            "reviews@dcn.test",
+            breaker=breaker("Mailtrap"),
+            transport=httpx.MockTransport(mailtrap),
+        ),
+    )
+    job = InvitationJob(h.sessions, notifications, LINK)
+    attendees = [uuid4() for _ in range(5)]
+    event = h.event(*attendees)
+
+    first = h.run(T0, job=job)  # 3 calls fail, the circuit opens, the run stops
+
+    assert (first.outcomes, first.waiting) == ({Outcome.RETRYING: 3}, 2)
+    assert sorted(attempts for _, attempts in h.invitations(event).values()) == [0, 0, 1, 1, 1]
+
+    clock.now += 30
+    second = h.run(LATER, job=job)  # still open: nobody is asked, no attempt is used
+
+    assert (second.outcomes, second.waiting) == ({}, 5)
+    assert len(users_requests) == 3
+    assert sorted(attempts for _, attempts in h.invitations(event).values()) == [0, 0, 1, 1, 1]
+
+    users_up = True
+    clock.now += 30  # open_for has passed: the next call is the trial, and it works
+    third = h.run(LATER + timedelta(minutes=10), job=job)
+
+    assert (third.outcomes, third.waiting) == ({Outcome.SENT: 5}, 0)
+    assert {status for status, _ in h.invitations(event).values()} == {Status.SENT}
+    assert len(emails) == 5
 
 
 # ---------------------------------------------------------------- Running it
