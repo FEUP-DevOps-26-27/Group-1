@@ -4,8 +4,9 @@
 #
 # `make local` starts only the infrastructure (`make up`) and runs the API on the host with reload
 # instead. `make dev` and production use Neon, G4's Gateway and broker, and G3's Tickets. The Gateway
-# and broker stand-ins use the same ports, users and passwords as G4's local platform, so theirs can
-# replace ours with no config change.
+# and broker stand-ins use the same ports and users as G4's local platform, but fixed passwords: G4's
+# are random, in its dcn_architecture/.env, so to run against theirs use compose.integration.yaml
+# (`make integration`).
 #
 # Observability (WP6): Prometheus scrapes the API's /metrics (http://localhost:9090), Grafana shows
 # the dashboard from observability/grafana/ (http://localhost:3000), and Jaeger receives the API's
@@ -151,6 +152,12 @@ services:
       DATABASE_URL: postgresql://reviews_api:reviews_api@postgres:5432/reviews
       DATABASE_URL_UNPOOLED: postgresql://reviews_api:reviews_api@postgres:5432/reviews
       CONSUMER_ENABLED: "true"
+      # The retry timing (.env.example), from your shell if set there, else the defaults: to watch a
+      # message reach the dead-letter queue in about 30 s instead of 7.5 min,
+      # `RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 docker compose up -d api`, then `make poison ENV=local`.
+      RETRY_MAX_ATTEMPTS:
+      RETRY_BASE_DELAY_S:
+      RETRY_POLL_S:
       # Traces go to Jaeger over OTLP/HTTP (observability/tracing.py).
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     ports:

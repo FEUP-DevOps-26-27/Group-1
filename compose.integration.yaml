@@ -1,72 +1,23 @@
 # G1 together with G4's local platform (their Gateway, Users service and RabbitMQ), to test the
 # integration on one machine: `make integration` (or `docker compose -f compose.integration.yaml up
-# -d --build`). Needs G4's repo cloned next to this one (../group4), or set G4_REPO to its path.
+# -d --build`). Needs G4's repo cloned next to this one (../group4), or set G4_REPO to its path, and,
+# once, `node dcn_architecture/scripts/init-secrets.mjs` there: it writes G4's dcn_architecture/.env
+# (git-ignored), with a random password for each database and broker user, ours included.
 #
 #   http://localhost:8080       G4's Gateway: /users/register, /users/login, /reviews, /ratings, ...
 #   http://localhost:8001/docs  our API directly
-#   http://localhost:15672      G4's broker UI
+#   http://localhost:15672      G4's broker UI (dcn_admin / MQ_ADMIN_PASSWORD in G4's .env)
 #
 # Stop with `make integration-down` (keeps the data) or `docker compose -f compose.integration.yaml down -v`.
 # Uses the same host ports as compose.yaml, so stop that stack first (`make down`).
 name: g1-g4-integration
 
+# G4's way (their compose.integration.yaml): each block reads its passwords from G4's .env, and the
+# last file wins, so integration/g4.env points their Gateway at our container.
 include:
   - path: ${G4_REPO:-../group4}/compose.yaml
-    env_file: integration/g4.env
-
-services:
-  g1-postgres:
-    image: postgres:18
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: reviews
-    volumes:
-      - g1-postgres-data:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "reviews"]
-      interval: 2s
-      timeout: 5s
-      retries: 15
-
-  # Migrations as the owner, then the API's least-privilege login role.
-  g1-migrate:
-    build: .
-    image: review-service:local
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@g1-postgres:5432/reviews
-      DATABASE_URL_UNPOOLED: postgresql://postgres:postgres@g1-postgres:5432/reviews
-      APP_DB_USER: reviews_api
-      APP_DB_PASSWORD: reviews_api
-    command: ["sh", "-c", "alembic upgrade head && python scripts/db_app_user.py"]
-    restart: "no"
-    depends_on:
-      g1-postgres:
-        condition: service_healthy
-
-  # Our API as G4's Gateway sees it (G1_URL in integration/g4.env), consumer inside.
-  g1-reviews:
-    build: .
-    image: review-service:local
-    environment:
-      DATABASE_URL: postgresql://reviews_api:reviews_api@g1-postgres:5432/reviews
-      DATABASE_URL_UNPOOLED: postgresql://reviews_api:reviews_api@g1-postgres:5432/reviews
-      # G4's broker and our user in their local-broker/definitions.json.
-      BROKER_URL: amqp://g1-reviews:local-g1-reviews-password@broker:5672/
-      CONSUMER_ENABLED: "true"
-      # Keys from the Gateway inside the network; G4's Users service signs tokens with this issuer.
-      GATEWAY_URL: http://gateway:8080
-      JWT_ISSUER: http://localhost:8080
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    ports:
-      - "127.0.0.1:8001:8000"
-    restart: unless-stopped
-    depends_on:
-      g1-migrate:
-        condition: service_completed_successfully
-      broker:
-        condition: service_healthy
-
-volumes:
-  g1-postgres-data:
+    env_file:
+      - ${G4_REPO:-../group4}/dcn_architecture/.env
+      - integration/g4.env
+  - path: integration/g1.yaml
+    env_file: ${G4_REPO:-../group4}/dcn_architecture/.env

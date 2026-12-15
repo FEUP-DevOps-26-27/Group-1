@@ -58,16 +58,26 @@ curl -X POST localhost:8000/api/v1/reviews -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"eventId": "<an ended event>", "target": "EVENT", "rating": 5}'
 ```
 
-The stand-ins use the same ports, users and passwords as G4's local platform (their repo: `docker compose up -d --build`). To try against theirs, `docker compose stop gateway rabbitmq`, start it with `G1_URL=http://host.docker.internal:8000/api/v1`, and get a token from its `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
+The stand-ins use the same ports and users as G4's local platform, but fixed passwords: G4's are random, one per machine, in its `dcn_architecture/.env`. To try against theirs, use `make integration` ([below](#together-with-g4s-local-platform)) and get a token from its Gateway's `POST /users/login`. With `ENV=dev` the token comes from the real Gateway's `POST /users/login`.
 
 ### Together with G4's local platform
 
 `compose.integration.yaml` runs our service inside G4's local platform ([their repo](https://github.com/FEUP-DevOps-26-27/group4), cloned next to this one as `../group4`, or `G4_REPO=<path>`): their Gateway, Users service and RabbitMQ, plus our Postgres, migrations and API. Their Gateway forwards `/reviews` and `/ratings` to our container (`G1_URL` in `integration/g4.env`).
 
+G4's platform has no fixed passwords: once, in G4's repo, `node dcn_architecture/scripts/init-secrets.mjs` (Node.js 22+) writes its `dcn_architecture/.env` (git-ignored), with a random password for each database and broker user, ours included. `compose.integration.yaml` reads them from there, as G4's own `compose.integration.yaml` does: our block is `integration/g1.yaml`, with the same variables as G4's copy of it.
+
 ```sh
+(cd ../group4 && node dcn_architecture/scripts/init-secrets.mjs)   # once
 make down          # it uses the same host ports
 make integration      # G4's Gateway on http://localhost:8080, our API on http://localhost:8001
 make integration-down
+```
+
+To publish as G2 and G3 into G4's broker, the scripts need those groups' passwords from the same file:
+
+```sh
+make publish ENV=local g4=1 type=completed
+uv run --env-file config/local.env --env-file ../group4/dcn_architecture/.env python scripts/ticket_holders.py issued --event <eventId> --user <userId>
 ```
 
 Two settings make it fit G4's platform: `JWT_ISSUER=http://localhost:8080`, because their Users service signs tokens with that issuer while we fetch the keys from `http://gateway:8080` inside Docker; and the request ID, which their Gateway sends as `X-Correlation-ID`: we use it as our `request_id`, so one ID shows up in their Gateway's log and in ours. Attendance is checked through their Gateway, so creating a review answers `503 TICKETS_UNAVAILABLE` unless G3's Ticketing runs in the stack too.
@@ -185,6 +195,14 @@ RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 make local     # terminal 1: the API, with t
 make poison ENV=local                              # terminal 2
 ```
 
+With the API in Docker (`make stack`), `compose.yaml` passes the same variables from the shell to the container:
+
+```sh
+RETRY_BASE_DELAY_S=2 RETRY_POLL_S=1 docker compose up -d api   # recreates only the API, with the short delay
+make poison ENV=local
+docker compose up -d api                                       # back to the defaults
+```
+
 Handling is idempotent (`processed_messages`), so retrying or replaying a message that was already applied is skipped as a `DUPLICATE`.
 
 A user with the `admin` role manages the dead letters under `/api/v1/admin/dead-letters`. The Gateway routes only `/reviews*` to us, so call the service directly, with the same login token as any other request.
@@ -266,14 +284,14 @@ Attendees get one email inviting them to review the Event (FR6), sent in two ste
 
 Any other failure (G4 or Mailtrap down, too slow, refusing, or not configured) raises `NotificationsUnavailable`, so the caller can try again later.
 
-Locally, `make up` starts a G4 Users stand-in on :8082, where G4's local platform has its direct Users URL, with the same key, `local-dev-service-key`: every user is "Demo User", `user-<userId>@dcn.local`, except `00000000-0000-0000-0000-000000000404`, deleted. The Mailtrap token is secret, so it comes from the shell (or, for `docker compose`, a git-ignored `.env`). To send one by hand into our Sandbox:
+Locally, `make up` starts a G4 Users stand-in on :8082, where G4's local platform has its direct Users URL, with a fixed key, `local-dev-service-key`: every user is "Demo User", `user-<userId>@dcn.local`, except `00000000-0000-0000-0000-000000000404`, deleted. The Mailtrap token is secret, so it comes from the shell (or, for `docker compose`, a git-ignored `.env`). To send one by hand into our Sandbox:
 
 ```sh
 make up
 MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/send_invitation.py 6b0f6a5e-2c1d-4e8b-9a37-5d2f1c0b7e41
 ```
 
-With G4's local platform instead (its `users-direct` on :8082, key `local-dev-service-key`), register a user through its Gateway (`POST /users/register`) and pass that user's id: the email carries the address G4 holds.
+With G4's local platform instead (its `users-direct` on :8082), set `USERS_SERVICE_KEY` to the `SERVICE_KEY` in its `dcn_architecture/.env`, register a user through its Gateway (`POST /users/register`) and pass that user's id: the email carries the address G4 holds.
 
 In production, set in Render: `USERS_URL` (G4's direct Users URL, as in `config/dev.env`), `USERS_SERVICE_KEY` (sent privately by G4), `MAILTRAP_API_TOKEN`, `MAIL_FROM`, `MAILTRAP_REGION=global` if the Mailtrap account isn't in the EU region and, to keep the emails in the Sandbox, `MAILTRAP_SANDBOX_ID`. Unset, no email is sent and the rest of the API is unaffected.
 

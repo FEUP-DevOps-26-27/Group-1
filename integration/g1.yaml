@@ -1,0 +1,61 @@
+# Our services inside G4's local platform, included by compose.integration.yaml with G4's
+# dcn_architecture/.env, where every password comes from: the same variables as G4's copy of this
+# block (their integration/g1.yaml). `node dcn_architecture/scripts/init-secrets.mjs` in G4's repo
+# fills them in. Paths are relative to this folder.
+
+services:
+  g1-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${G1_DB_PASSWORD:?run `node dcn_architecture/scripts/init-secrets.mjs` in G4's repo}
+      POSTGRES_DB: reviews
+    volumes:
+      - g1-postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "reviews"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # Migrations as the owner, then the API's least-privilege login role.
+  g1-migrate:
+    build: ..
+    image: review-service:local
+    environment:
+      DATABASE_URL: postgresql://postgres:${G1_DB_PASSWORD}@g1-postgres:5432/reviews
+      DATABASE_URL_UNPOOLED: postgresql://postgres:${G1_DB_PASSWORD}@g1-postgres:5432/reviews
+      APP_DB_USER: reviews_api
+      APP_DB_PASSWORD: ${G1_APP_DB_PASSWORD:?run `node dcn_architecture/scripts/init-secrets.mjs` in G4's repo}
+    command: ["sh", "-c", "alembic upgrade head && python scripts/db_app_user.py"]
+    restart: "no"
+    depends_on:
+      g1-postgres:
+        condition: service_healthy
+
+  # Our API as G4's Gateway sees it (G1_URL in integration/g4.env), consumer inside.
+  g1-reviews:
+    build: ..
+    image: review-service:local
+    environment:
+      DATABASE_URL: postgresql://reviews_api:${G1_APP_DB_PASSWORD}@g1-postgres:5432/reviews
+      DATABASE_URL_UNPOOLED: postgresql://reviews_api:${G1_APP_DB_PASSWORD}@g1-postgres:5432/reviews
+      # G4's broker, as our user there (local-broker/definitions.json in their repo).
+      BROKER_URL: amqp://g1-reviews:${MQ_G1_REVIEWS_PASSWORD:?run `node dcn_architecture/scripts/init-secrets.mjs` in G4's repo}@broker:5672/
+      CONSUMER_ENABLED: "true"
+      # Keys from the Gateway inside the network; G4's Users service signs tokens with this issuer.
+      GATEWAY_URL: http://gateway:8080
+      JWT_ISSUER: http://localhost:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8001:8000"
+    restart: unless-stopped
+    depends_on:
+      g1-migrate:
+        condition: service_completed_successfully
+      broker:
+        condition: service_healthy
+
+volumes:
+  g1-postgres-data:
