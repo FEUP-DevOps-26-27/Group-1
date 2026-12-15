@@ -22,7 +22,6 @@ x-app-env: &app-env
   DATABASE_URL_UNPOOLED: postgresql://postgres:postgres@postgres:5432/reviews
   BROKER_URL: amqp://g1-reviews:local-g1-reviews-password@rabbitmq:5672/
   GATEWAY_URL: http://gateway:8080
-  TICKETS_URL: http://tickets:8080
   # Review invitation emails (WP5): the G4 Users stand-in below, and Mailtrap. Its token is secret:
   # from your shell or a git-ignored .env next to this file. Unset, no email is sent.
   USERS_URL: http://users:8080
@@ -77,8 +76,10 @@ services:
       timeout: 5s
       retries: 15
 
-  # A fake G3 Tickets on :8081. Its answers are the JSON files in mocks/tickets/mappings:
-  # every user attended, except two fixed userIds (see the README).
+  # A fake of G3's Ticketing, reached through the Gateway stand-in below (it proxies /tickets/*
+  # here, like G4's Gateway does to G3). Its answers are the JSON files in mocks/tickets/mappings:
+  # the user attended every Event, except two fixed eventIds (see the README). :8081 is published
+  # only so `make demo-reads` can see when it's back.
   tickets:
     image: wiremock/wiremock:3.13.2
     ports:
@@ -112,9 +113,10 @@ services:
     command: ["python", "/repo/scripts/dev_token.py", "--keys-only"]
     restart: "no"
 
-  # G4's Gateway, as far as we need it: its public signing keys at /.well-known/jwks.json. They are
-  # a key pair made for this machine (by `gateway-keys` or `make token`), which also signs login
-  # tokens. WireMock reads the file on each request, so it may appear after the Gateway starts.
+  # G4's Gateway, as far as we need it: its public signing keys at /.well-known/jwks.json, and
+  # /tickets/* passed on to the fake G3 (mocks/gateway/mappings). The keys are a pair made for this
+  # machine (by `gateway-keys` or `make token`), which also signs login tokens. WireMock reads the
+  # file on each request, so it may appear after the Gateway starts.
   gateway:
     image: wiremock/wiremock:3.13.2
     ports:

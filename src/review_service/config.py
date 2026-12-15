@@ -12,9 +12,7 @@ class Settings(BaseSettings):
     database_url: str  # pooled connection, used by the app
     database_url_unpooled: str  # direct connection, used by migrations
 
-    # G3 Tickets (report §5.3.1). Unset: creating a review answers 503 TICKETS_UNAVAILABLE and logs
-    # an error; reading keeps working. Locally it points at the WireMock fake in compose.yaml.
-    tickets_url: str | None = None
+    # G3's Ticketing, reached through G4's Gateway (GATEWAY_URL) to check attendance.
     tickets_timeout_s: float = 2.0
 
     # G4's API Gateway (report §6), which signs the login tokens. The API checks each token against

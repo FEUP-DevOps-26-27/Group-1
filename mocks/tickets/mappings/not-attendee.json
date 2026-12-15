@@ -1,14 +1,14 @@
 {
-  "name": "User ...0403 didn't attend: no validated ticket (POST /reviews answers 403 NOT_ATTENDEE)",
+  "name": "Event ...0403: the user returned their ticket (POST /reviews answers 403 NOT_ATTENDEE)",
   "priority": 1,
   "request": {
     "method": "GET",
-    "urlPath": "/api/v1/tickets",
-    "queryParameters": { "userId": { "equalTo": "00000000-0000-0000-0000-000000000403" } }
+    "urlPath": "/tickets/me",
+    "queryParameters": { "eventId": { "equalTo": "00000000-0000-0000-0000-000000000403" } }
   },
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
-    "body": "[]"
+    "body": "{\"items\": [{\"ticketId\": \"00000000-0000-0000-0000-000000000001\", \"status\": \"RETURNED\"}], \"page\": 1, \"pageSize\": 100, \"total\": 1}"
   }
 }

@@ -13,7 +13,7 @@ from httpx import Response
 from sqlalchemy import Engine, create_engine, delete, select
 from sqlalchemy.orm import Session
 
-from review_service.auth import AUDIENCE, signing_keys
+from review_service.auth import AUDIENCE, Identity, signing_keys
 from review_service.clients.tickets import TicketsUnavailable, get_tickets_client
 from review_service.config import settings, sqlalchemy_url
 from review_service.main import app
@@ -169,10 +169,10 @@ class FakeTickets:
         self.on_call = on_call
         self.calls: list[tuple[UUID, UUID]] = []
 
-    async def has_attended(self, event_id: UUID, user_id: UUID) -> bool:
-        self.calls.append((event_id, user_id))
+    async def has_attended(self, event_id: UUID, user: Identity) -> bool:
+        self.calls.append((event_id, user.user_id))
         if self.on_call:
-            self.on_call(event_id, user_id)
+            self.on_call(event_id, user.user_id)
         if self.result is TicketsUnavailable:
             raise TicketsUnavailable
         return bool(self.result)

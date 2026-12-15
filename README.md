@@ -35,12 +35,12 @@ The API container knows the Gateway as `http://gateway:8080`, so its tokens are 
 | `ENV` | Database | Broker, Tickets | Used for |
 |---|---|---|---|
 | `local` | Postgres in Docker, migrated by `make local` / `make up`, kept in a volume across `make down` (`make reset-local` deletes it) | stand-ins for G4's broker, Gateway and Users, and a fake Tickets (Docker) | manual testing, no Neon or other groups needed |
-| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (`TICKETS_URL` in `config/dev.env`, once G3 gives it) | trying things against the other groups |
+| `dev` (default) | Neon `dev` branch, credentials in `.env.dev` (`make setup`) | the real ones: G4's Gateway (`GATEWAY_URL` in `config/dev.env`) and broker (`BROKER_URL` in `.env.dev`, our queue `g1.events.dev`), and G3's Tickets (through the Gateway) | trying things against the other groups |
 | `prod` | Neon `production` branch, credentials in `.env.prod` | — | deliberate one-off commands like `make psql ENV=prod`. The app itself runs on Render: `make api/run/consume ENV=prod` refuse |
 
-In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway; without `TICKETS_URL`, creating a review answers 503.
+In `dev`, `.env.dev` holds the secrets: `make setup` writes the Neon ones, and `BROKER_URL` goes there by hand (`make setup` keeps it). Without it the consumer logs an error and the API runs anyway.
 
-The fake Tickets (WireMock, on :8081) answers from `mocks/tickets/mappings/`: every user attended, except user `00000000-0000-0000-0000-000000000403` (didn't attend → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503).
+To check that the user attended, `POST /reviews` asks G3's Ticketing as the user: `GET /tickets/me?eventId=<id>` through G4's Gateway (which routes `/tickets/*` to G3), with the user's own login token, since G3 has no endpoint for other services to ask about any user. A ticket that is `VALID`, or that G3 marked `EXPIRED` when the Event completed, means they attended; `RETURNED` and `CANCELLED` don't count. Locally the Gateway stand-in passes `/tickets/*` on to a fake G3 (WireMock, `mocks/tickets/mappings/`): the user attended every Event, except Event `00000000-0000-0000-0000-000000000403` (their ticket was returned → `POST /reviews` answers 403) and `00000000-0000-0000-0000-000000000503` (Tickets drops the connection → 503).
 
 ## Logins
 
@@ -70,7 +70,7 @@ make integration      # G4's Gateway on http://localhost:8080, our API on http:/
 make integration-down
 ```
 
-Two settings make it fit G4's platform: `JWT_ISSUER=http://localhost:8080`, because their Users service signs tokens with that issuer while we fetch the keys from `http://gateway:8080` inside Docker; and the request ID, which their Gateway sends as `X-Correlation-ID`: we use it as our `request_id`, so one ID shows up in their Gateway's log and in ours. G3's Tickets isn't part of it, so creating a review answers `503 TICKETS_UNAVAILABLE` unless `TICKETS_URL` points at one.
+Two settings make it fit G4's platform: `JWT_ISSUER=http://localhost:8080`, because their Users service signs tokens with that issuer while we fetch the keys from `http://gateway:8080` inside Docker; and the request ID, which their Gateway sends as `X-Correlation-ID`: we use it as our `request_id`, so one ID shows up in their Gateway's log and in ours. Attendance is checked through their Gateway, so creating a review answers `503 TICKETS_UNAVAILABLE` unless G3's Ticketing runs in the stack too.
 
 ## Broker consumer (WP3)
 
@@ -104,7 +104,6 @@ Production is one free Render web service: the API, with the broker consumer ins
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Neon `production` (from `.env.prod`) |
 | `GATEWAY_URL` | G4's Gateway, `https://lo3ybtubmd.execute-api.eu-north-1.amazonaws.com` |
 | `BROKER_URL` | G4's broker, `amqps://g1-reviews:PASSWORD@HOST:5671/` |
-| `TICKETS_URL` | G3's Tickets |
 | `DOCS_USERNAME`, `DOCS_PASSWORD` | the login for the docs |
 
 - **Deploys.** GitHub Actions deploys every merge into `main`, after the tests and migrations pass (see [Deploy on merge](#deploy-on-merge)).

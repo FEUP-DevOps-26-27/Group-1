@@ -1,0 +1,5 @@
+{
+  "name": "G4's Gateway routes /tickets/* to G3's Ticketing: here, the fake in compose.yaml",
+  "request": { "urlPathPattern": "/tickets/.*" },
+  "response": { "proxyBaseUrl": "http://tickets:8080" }
+}

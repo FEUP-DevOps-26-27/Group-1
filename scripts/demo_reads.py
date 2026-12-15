@@ -24,6 +24,7 @@ from review_service.config import settings, sqlalchemy_url
 from review_service.models import EventStatus, Review, ReviewableEvent, Target
 
 API = "http://127.0.0.1:8000"
+FAKE_TICKETS = "http://127.0.0.1:8081"  # the fake G3 behind the Gateway stand-in (compose.yaml)
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -63,7 +64,7 @@ def wait_for_tickets(seconds: int = 30) -> None:
     """`docker compose start` returns before WireMock answers."""
     for _ in range(seconds):
         try:
-            httpx.get(f"{settings.tickets_url}/__admin/health", timeout=1)
+            httpx.get(f"{FAKE_TICKETS}/__admin/health", timeout=1)
             return
         except httpx.TransportError:
             time.sleep(1)
