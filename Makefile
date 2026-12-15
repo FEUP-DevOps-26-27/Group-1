@@ -85,7 +85,7 @@ demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still w
 
 # Production, through G4's Gateway, as G4's demo accounts (their password: DEMO_PASSWORD in .env):
 # only requests that must be refused. Each one's X-Request-ID starts with demo-rules- (Render's logs).
-demo-rules: ## Who can't review, live: send production the requests our rules refuse: make demo-rules [reviewer=<email> reviewed=<eventId>]
+demo: ## Who can't review, live: send production the requests our rules refuse: make demo-rules [reviewer=<email> reviewed=<eventId>]
 	uv run $(if $(wildcard .env),--env-file .env) python scripts/demo_rules.py $(if $(reviewer),--reviewer $(reviewer)) $(if $(reviewed),--reviewed-event $(reviewed))
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
