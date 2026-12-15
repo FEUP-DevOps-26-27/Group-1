@@ -41,7 +41,7 @@ class TicketsClient:
     async def has_attended(self, event_id: UUID, user: Identity) -> bool:
         """True if the user held a ticket for the Event until it ended."""
         if not self._configured:
-            raise TicketsUnavailable("Neither TICKETS_URL nor GATEWAY_URL is set")
+            raise TicketsUnavailable("GATEWAY_URL is not set")
         try:
             response = await self._http.get(
                 "/tickets/me",
@@ -71,12 +71,9 @@ class TicketsClient:
 @lru_cache
 def get_tickets_client() -> TicketsClient:
     """FastAPI dependency, built once from the settings. Tests override it with a fake."""
-    base_url = settings.tickets_url or settings.gateway_url
-    if not base_url:
-        logger.error(
-            "No TICKETS_URL or GATEWAY_URL: attendance can't be checked, POST /reviews 503s"
-        )
-    return TicketsClient(base_url, settings.tickets_timeout_s)
+    if not settings.gateway_url:
+        logger.error("GATEWAY_URL is not set: attendance can't be checked, POST /reviews 503s")
+    return TicketsClient(settings.gateway_url, settings.tickets_timeout_s)
 
 
 async def close_tickets_client() -> None:
