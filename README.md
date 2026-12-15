@@ -273,10 +273,12 @@ In production, set in Render: `USERS_URL` (G4's direct Users URL, as in `config/
 
 A job in the API process (`invitations.py`, started by `main.py`) invites the attendees of each ended Event to review it (report Flow C): a run when the API starts, then one every `INVITATIONS_INTERVAL_S` (10 minutes). Each run:
 
-1. **Invites.** For each `ENDED` Event whose invite time has come (`invite_after`, 2 h after it ended) and whose invitations aren't done, every attendee (a valid ticket in `ticket_holders`) except the Event's promoter gets a `PENDING` row in `review_invitations`, and the Event is marked `invites_done`, in one transaction. Cancelled Events are never picked up.
+1. **Invites.** For each `ENDED` Event whose invite time has come (`invite_after`, `INVITATIONS_DELAY_MIN` after it ended: 120 minutes, 2 h, by default) and whose invitations aren't done, every attendee (a valid ticket in `ticket_holders`) except the Event's promoter gets a `PENDING` row in `review_invitations`, and the Event is marked `invites_done`, in one transaction. Cancelled Events are never picked up.
 2. **Sends.** Each `PENDING` invitation is emailed, with a link to review the Event (`REVIEW_LINK`, `{eventId}` replaced), and marked `SENT`. It is `SKIPPED` instead if the attendee reviewed the Event first, the Event was cancelled since, or G4 no longer has the user. A failed email stays `PENDING` and is tried again on the next run, 3 times in all; then it is `SKIPPED` too.
 
 Nobody is emailed more than `INVITATIONS_MAX_AGE_DAYS` (7) days after an Event's invite time. An Event the job finds later than that, say because it was off, is marked done without invitations, and a `PENDING` invitation that old is `SKIPPED`: an invitation weeks after the Event would be odd.
+
+The invite time is set when G2's `EventCompleted` is consumed, so a new `INVITATIONS_DELAY_MIN` applies to Events that end from then on. For a demo in production, `INVITATIONS_DELAY_MIN=5` and `INVITATIONS_INTERVAL_S=60` in Render send the invitations about 5 minutes after an Event ends instead of 2 hours; remove both afterwards.
 
 Each attendee is emailed at most once per Event: the primary key `(event_id, user_id)` inserts them once however often the job runs, and an invitation stays locked while it is sent, so two instances never send the same one.
 

@@ -13,6 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from review_service.config import settings
 from review_service.consumer.messages import (
     EventCancelled,
     EventCompleted,
@@ -24,7 +25,8 @@ from review_service.models import EventStatus, ProcessedMessage, ReviewableEvent
 
 log = logging.getLogger(__name__)
 
-INVITE_DELAY = timedelta(hours=2)  # attendees are invited 2 h after the Event ends (report §5.1)
+# attendees are invited INVITATIONS_DELAY_MIN after the Event ends: 2 h by default (report §5.1)
+INVITE_DELAY = timedelta(minutes=settings.invitations_delay_min)
 
 
 class Outcome(StrEnum):
