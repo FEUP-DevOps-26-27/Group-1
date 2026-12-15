@@ -41,7 +41,7 @@ async def test_the_consumer_and_the_retry_loop_start_when_enabled(
         started.append("consumer")
 
     async def run_retry_loop(_sessions: object, handle: object) -> None:
-        assert handle is service.handle  # retries run through the consumer's own handler
+        assert handle is service.retry_handle  # each stored message goes to its type's handler
         started.append("retries")
 
     monkeypatch.setattr(settings, "consumer_enabled", True)

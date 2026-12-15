@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
-from review_service import dlq
+from review_service import dlq, routing
 from review_service.config import Settings, settings, sqlalchemy_url
 from review_service.consumer import handler
 from review_service.consumer.handler import INVITE_DELAY
@@ -30,10 +30,13 @@ from review_service.dlq import Outcome
 from review_service.models import (
     DeadLetterMessage,
     DeadLetterReason,
+    DeadLetterResolution,
     EventStatus,
     MessageRetry,
     ProcessedMessage,
     ReviewableEvent,
+    TicketHolder,
+    TicketStatus,
 )
 
 # In the future, so a consumer running on the same database (`make dev`) never finds these rows
@@ -63,6 +66,7 @@ class Harness:
         self.message_ids: set[UUID] = set()
         self.event_ids: set[UUID] = set()
         self.dlq_ids: set[UUID] = set()
+        self.ticket_event_ids: set[UUID] = set()
         self.engine = create_async_engine(sqlalchemy_url(settings.database_url), poolclass=NullPool)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
@@ -108,6 +112,11 @@ class Harness:
             query = select(DeadLetterMessage).where(DeadLetterMessage.message_id == message_id)
             return list(session.scalars(query))
 
+    def tickets(self, event_id: UUID) -> list[TicketHolder]:
+        with Session(self.db) as session:
+            query = select(TicketHolder).where(TicketHolder.event_id == event_id)
+            return list(session.scalars(query))
+
     def event(self, event_id: UUID) -> ReviewableEvent | None:
         with Session(self.db) as session:
             return session.get(ReviewableEvent, event_id)
@@ -115,6 +124,9 @@ class Harness:
     def cleanup(self) -> None:
         asyncio.run(self.engine.dispose())
         with Session(self.db) as session:
+            session.execute(
+                delete(TicketHolder).where(TicketHolder.event_id.in_(self.ticket_event_ids))
+            )
             session.execute(
                 delete(MessageRetry).where(MessageRetry.message_id.in_(self.message_ids))
             )
@@ -453,6 +465,178 @@ def test_the_real_handler_applies_a_retried_message(harness: Harness) -> None:
     event = harness.event(event_id)
     assert event is not None
     assert event.status is EventStatus.ENDED
+
+
+# ---- G3's messages ----------------------------------------------------------------------------
+
+
+def ticket_message(
+    harness: Harness,
+    type_: str = "TicketsIssued",
+    *,
+    event_id: UUID | None = None,
+    ticket_id: UUID | None = None,
+) -> tuple[UUID, UUID, bytes]:
+    """A message as G3 sends it (see ticket_holders/messages.py): its id, its Event and its body."""
+    message_id, event_id, ticket_id = uuid4(), event_id or uuid4(), ticket_id or uuid4()
+    harness.message_ids.add(message_id)
+    harness.ticket_event_ids.add(event_id)
+    payload: dict[str, Any] = {
+        "eventId": str(event_id),
+        "holderUserId": str(uuid4()),
+        "tickets": [{"ticketId": str(ticket_id)}],
+    }
+    if type_ == "TicketsCancelled":
+        payload["reason"] = "RETURNED"
+    body = {
+        "messageId": str(message_id),
+        "type": type_,
+        "occurredAt": "2026-12-10T11:59:00Z",
+        "schemaVersion": 1,
+        "payload": payload,
+    }
+    return message_id, event_id, json.dumps(body).encode()
+
+
+def test_a_failed_ticket_message_is_stored_like_one_of_g2s(harness: Harness) -> None:
+    message_id, _, body = ticket_message(harness)
+
+    outcome = capture(harness, body, ConnectionError("db down"))
+
+    assert outcome is Outcome.RETRYING
+    retry = harness.retry(message_id)
+    assert retry is not None
+    assert (retry.type, retry.attempts) == ("TicketsIssued", 1)
+    assert retry.payload == json.loads(body)
+
+
+def test_a_failed_ticket_message_ends_in_the_dead_letter_queue(harness: Harness) -> None:
+    message_id, _, body = ticket_message(harness, "TicketsCancelled")
+
+    outcomes = [capture(harness, body, RuntimeError("never works")) for _ in range(5)]
+
+    assert outcomes[:4] == [Outcome.RETRYING] * 4
+    assert outcomes[4] is Outcome.DEAD_LETTERED
+    [dead] = harness.dead(message_id)
+    assert (dead.type, dead.reason, dead.attempts) == (
+        "TicketsCancelled",
+        DeadLetterReason.MAX_RETRIES,
+        5,
+    )
+
+
+def test_the_router_applies_a_retried_ticket_message(harness: Harness) -> None:
+    """End to end: a ticket message that failed once (the database was down) is applied by the
+    retry, through G3's handler, and the retry disappears."""
+    message_id, event_id, body = ticket_message(harness)
+    capture(harness, body, ConnectionError("db down"))
+    routed = partial(routing.handle, sessionmaker=harness.sessions)
+
+    # `capture` stamps the failure with the real clock, so look at the table well after it.
+    asyncio.run(
+        dlq.retry_due(
+            harness.sessions,
+            routed,
+            policy=POLICY,
+            now=datetime.now(UTC) + timedelta(minutes=1),
+            only=harness.message_ids,
+        )
+    )
+
+    assert harness.retry(message_id) is None
+    assert len(harness.tickets(event_id)) == 1
+
+
+def test_the_router_replays_a_dead_ticket_message(harness: Harness) -> None:
+    message_id, event_id, body = ticket_message(harness)
+    for _ in range(5):
+        capture(harness, body, RuntimeError("never works"))
+    [dead] = harness.dead(message_id)
+    routed = partial(routing.handle, sessionmaker=harness.sessions)
+
+    entry, error = harness.run(lambda s: dlq.replay(s, dead.dlq_id, routed))
+
+    assert error is None
+    assert entry.resolution is DeadLetterResolution.REPLAYED
+    assert len(harness.tickets(event_id)) == 1
+
+
+def test_the_router_sends_each_message_to_the_handler_of_its_type(harness: Harness) -> None:
+    _, event_id, ticket_body = ticket_message(harness)
+    event_message_id, event_payload = harness.new_message()
+    event_body = json.dumps(event_payload).encode()
+    routed = partial(routing.handle, sessionmaker=harness.sessions)
+
+    assert asyncio.run(routed(ticket_body)) is HandlerOutcome.PROCESSED
+    assert asyncio.run(routed(event_body)) is HandlerOutcome.PROCESSED
+
+    assert len(harness.tickets(event_id)) == 1
+    assert harness.event(UUID(event_payload["payload"]["eventId"])) is not None
+    assert routing.identify(ticket_body)[1] == "TicketsIssued"
+    assert routing.identify(event_body) == (event_message_id, "EventCompleted")
+
+
+def test_a_late_retry_of_an_issue_does_not_undo_the_cancellation(harness: Harness) -> None:
+    """The order retries can create: the TicketsIssued fails and waits, the TicketsCancelled for
+    the same ticket arrives meanwhile and is applied, then the retry of the issue runs."""
+    ticket_id = uuid4()
+    issued_id, event_id, issued = ticket_message(harness, ticket_id=ticket_id)
+    _, _, cancelled = ticket_message(
+        harness, "TicketsCancelled", event_id=event_id, ticket_id=ticket_id
+    )
+    capture(harness, issued, ConnectionError("db down"))
+    routed = partial(routing.handle, sessionmaker=harness.sessions)
+    assert asyncio.run(routed(cancelled)) is HandlerOutcome.PROCESSED
+
+    harness.retry_due(routed, now=datetime.now(UTC) + timedelta(minutes=1))
+
+    assert harness.retry(issued_id) is None  # the retry ran and is done
+    [ticket] = harness.tickets(event_id)
+    assert ticket.status is TicketStatus.RETURNED  # still cancelled
+
+
+def test_a_late_retry_of_a_completion_does_not_reopen_a_cancelled_event(
+    harness: Harness,
+) -> None:
+    completed_id, completed = harness.new_message()
+    event_id = UUID(completed["payload"]["eventId"])
+    cancelled = {
+        "messageId": str(uuid4()),
+        "type": "EventCancelled",
+        "occurredAt": "2026-12-10T12:30:00Z",
+        "schemaVersion": 1,
+        "payload": {"eventId": str(event_id), "reason": "Sample", "reservationId": str(uuid4())},
+    }
+    harness.message_ids.add(UUID(cancelled["messageId"]))
+    capture(harness, json.dumps(completed).encode(), ConnectionError("db down"))
+    routed = partial(routing.handle, sessionmaker=harness.sessions)
+    assert asyncio.run(routed(json.dumps(cancelled).encode())) is HandlerOutcome.PROCESSED
+
+    harness.retry_due(routed, now=datetime.now(UTC) + timedelta(minutes=1))
+
+    assert harness.retry(completed_id) is None
+    event = harness.event(event_id)
+    assert event is not None
+    assert event.status is EventStatus.CANCELLED
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b'["a", "list"]',
+        b'{"type": "TicketsIssued"}',  # a ticket message that breaks G3's contract
+        b'{"type": "SomethingElse", "messageId": "x"}',
+    ],
+)
+def test_a_message_that_is_not_valid_is_ignored_by_the_router(
+    harness: Harness, body: bytes
+) -> None:
+    routed = partial(routing.handle, sessionmaker=harness.sessions)
+
+    assert asyncio.run(routed(body)) is HandlerOutcome.IGNORED
+    with pytest.raises(ValueError, match=r"."):
+        routing.identify(body)
 
 
 # ---- The retry loop ---------------------------------------------------------------------------

@@ -12,9 +12,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
 
-from review_service import dlq
+from review_service import dlq, routing
 from review_service.auth import CurrentUser, Identity
-from review_service.consumer import handler
 from review_service.db import SessionDep, SessionLocal
 from review_service.errors import ApiError, problems
 from review_service.models import DeadLetterReason, DeadLetterResolution
@@ -28,8 +27,8 @@ def require_admin(user: CurrentUser) -> Identity:
 
 
 def get_handle() -> dlq.Handle:
-    """What replay runs: the consumer's own message handler."""
-    return partial(handler.handle, sessionmaker=SessionLocal)
+    """What replay runs: the handler of the message's type (G2's or G3's)."""
+    return partial(routing.handle, sessionmaker=SessionLocal)
 
 
 HandleDep = Annotated[dlq.Handle, Depends(get_handle)]

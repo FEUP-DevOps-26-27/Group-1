@@ -26,7 +26,7 @@ async def consume(broker_url: str) -> None:
     main = asyncio.current_task()
     assert main is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, main.cancel)
-    retries = asyncio.create_task(dlq.run_retry_loop(SessionLocal, service.handle))  # WP4
+    retries = asyncio.create_task(dlq.run_retry_loop(SessionLocal, service.retry_handle))  # WP4
     try:
         await service.run(broker_url)
     finally:

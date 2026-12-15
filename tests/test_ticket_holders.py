@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from review_service.config import settings, sqlalchemy_url
 from review_service.consumer.rabbitmq import declare, process_one
-from review_service.models import TicketHolder, TicketStatus
+from review_service.models import MessageRetry, TicketHolder, TicketStatus
 from review_service.ticket_holders import handler, service
 from review_service.ticket_holders.handler import attendees, handle
 from review_service.ticket_holders.messages import (
@@ -421,3 +421,49 @@ def test_doesnt_start_when_consuming_is_off(
     monkeypatch.setattr(settings, "consumer_enabled", enabled)
     monkeypatch.setattr(settings, "broker_url", url)
     assert service.start() == []
+
+
+async def test_a_failed_valid_message_goes_to_the_retries_and_is_acked(
+    monkeypatch: pytest.MonkeyPatch, sessions: Sessions, g3: G3
+) -> None:
+    """WP4 covers G3's messages too: the failure is stored, so the broker doesn't redeliver it."""
+
+    async def failing_handle(_raw: bytes, _sessions: object) -> None:
+        raise ConnectionError("database down")
+
+    monkeypatch.setattr(handler, "handle", failing_handle)
+    body = g3.issued(uuid4(), uuid4(), uuid4())
+    message_id = UUID(json.loads(body)["messageId"])
+    delivery = FakeDelivery(body)
+    try:
+        await service.process(delivery)  # type: ignore[arg-type]
+
+        assert delivery.calls == ["ack"]
+        async with sessions() as session:
+            retry = await session.get(MessageRetry, message_id)
+        assert retry is not None
+        assert (retry.type, retry.attempts) == ("TicketsIssued", 1)
+        assert retry.last_error == "ConnectionError: database down"
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(delete(MessageRetry).where(MessageRetry.message_id == message_id))
+
+
+async def test_a_message_that_fails_to_be_stored_goes_back_to_the_broker(
+    monkeypatch: pytest.MonkeyPatch, g3: G3
+) -> None:
+    """If even the failure can't be stored (the database is down), the broker keeps it."""
+
+    async def failing_handle(_raw: bytes, _sessions: object) -> None:
+        raise ConnectionError("database down")
+
+    async def failing_capture(*_: object, **__: object) -> None:
+        raise ConnectionError("database still down")
+
+    monkeypatch.setattr(handler, "handle", failing_handle)
+    monkeypatch.setattr(service.dlq, "capture_failure", failing_capture)
+    delivery = FakeDelivery(g3.issued(uuid4(), uuid4(), uuid4()))
+
+    await service.process(delivery)  # type: ignore[arg-type]
+
+    assert delivery.calls == ["nack(requeue=True)"]

@@ -5,8 +5,9 @@ process. If it stops, because the broker is unreachable or refuses our declarati
 again after a delay, and the API keeps serving requests meanwhile.
 
 Next to it runs WP4's retry loop (dlq.py): a message that fails is stored and acked, retried with
-backoff, and after RETRY_MAX_ATTEMPTS attempts (default 5) it ends in the dead-letter queue. The
-loop has its own task, so it keeps retrying while the broker is unreachable.
+backoff, and after RETRY_MAX_ATTEMPTS attempts (default 5) it ends in the dead-letter queue. It
+serves G2's messages and G3's tickets (ticket_holders/service.py): one loop, one pair of tables.
+The loop has its own task, so it keeps retrying while the broker is unreachable.
 """
 
 import asyncio
@@ -14,7 +15,7 @@ import logging
 from functools import partial
 from urllib.parse import urlsplit
 
-from review_service import dlq
+from review_service import dlq, routing
 from review_service.config import settings
 from review_service.consumer import handler, rabbitmq
 from review_service.db import SessionLocal
@@ -22,7 +23,9 @@ from review_service.observability.metrics import BROKER_MESSAGES, track_broker
 
 log = logging.getLogger("review_service.consumer")
 
-handle = partial(handler.handle, sessionmaker=SessionLocal)  # also what the retry loop runs
+handle = partial(handler.handle, sessionmaker=SessionLocal)  # G2's messages
+# What the retry loop runs: each stored message goes to the handler of its type, G2's or G3's.
+retry_handle = partial(routing.handle, sessionmaker=SessionLocal)
 
 
 async def consume(body: bytes) -> None:
@@ -92,5 +95,5 @@ def start() -> list[asyncio.Task[None]]:
         return []
     return [
         asyncio.create_task(run_forever(settings.broker_url), name="broker-consumer"),
-        asyncio.create_task(dlq.run_retry_loop(SessionLocal, handle), name="message-retries"),
+        asyncio.create_task(dlq.run_retry_loop(SessionLocal, retry_handle), name="message-retries"),
     ]
