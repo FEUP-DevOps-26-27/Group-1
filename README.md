@@ -269,6 +269,25 @@ With G4's local platform instead (its `users-direct` on :8082, key `local-dev-se
 
 In production, set in Render: `USERS_URL` (G4's direct Users URL, as in `config/dev.env`), `USERS_SERVICE_KEY` (sent privately by G4), `MAILTRAP_API_TOKEN`, `MAIL_FROM`, `MAILTRAP_REGION=global` if the Mailtrap account isn't in the EU region and, to keep the emails in the Sandbox, `MAILTRAP_SANDBOX_ID`. Unset, no email is sent and the rest of the API is unaffected.
 
+## Review invitation job (WP5)
+
+A job in the API process (`invitations.py`, started by `main.py`) invites the attendees of each ended Event to review it (report Flow C): a run when the API starts, then one every `INVITATIONS_INTERVAL_S` (10 minutes). Each run:
+
+1. **Invites.** For each `ENDED` Event whose invite time has come (`invite_after`, 2 h after it ended) and whose invitations aren't done, every attendee (a valid ticket in `ticket_holders`) except the Event's promoter gets a `PENDING` row in `review_invitations`, and the Event is marked `invites_done`, in one transaction. Cancelled Events are never picked up.
+2. **Sends.** Each `PENDING` invitation is emailed, with a link to review the Event (`REVIEW_LINK`, `{eventId}` replaced), and marked `SENT`. It is `SKIPPED` instead if the attendee reviewed the Event first, the Event was cancelled since, or G4 no longer has the user. A failed email stays `PENDING` and is tried again on the next run, 3 times in all; then it is `SKIPPED` too.
+
+Nobody is emailed more than `INVITATIONS_MAX_AGE_DAYS` (7) days after an Event's invite time. An Event the job finds later than that, say because it was off, is marked done without invitations, and a `PENDING` invitation that old is `SKIPPED`: an invitation weeks after the Event would be odd.
+
+Each attendee is emailed at most once per Event: the primary key `(event_id, user_id)` inserts them once however often the job runs, and an invitation stays locked while it is sent, so two instances never send the same one.
+
+The job needs the email settings (`USERS_URL`, `USERS_SERVICE_KEY`, `MAILTRAP_API_TOKEN`, `MAIL_FROM`). Without them it doesn't start and logs which are missing; the Events wait and are invited once the settings are there, within the 7 days. `INVITATIONS_ENABLED=false` switches it off; the tests do. `REVIEW_LINK` opens the Event, with its review form, in G4's frontend: `http://localhost:5173/events?event={eventId}` locally, `https://d1ttfjw3d5itsj.cloudfront.net/events?event={eventId}` in dev and production (set it in Render).
+
+To run it now for one Event instead of waiting 2 hours, as at its invite time (so the 7-day limit doesn't apply), then print its invitations (run it again to retry the failed ones):
+
+```sh
+MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/invite_now.py <eventId>
+```
+
 ## API docs
 
 With `make local` or `make dev` running, Swagger UI is at http://127.0.0.1:8000/docs (try requests from the browser) and ReDoc at http://127.0.0.1:8000/redoc.
