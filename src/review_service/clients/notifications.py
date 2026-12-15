@@ -5,11 +5,15 @@ Two steps for each invitation:
 1. G4's Users service gives the attendee's name and email address (clients/users.py). We never
    store the address (NFR5); it is fetched again for every email.
 2. Mailtrap sends the email (clients/email.py).
+
+Each of the two has its own circuit breaker (breaker.py, #28), with CIRCUIT_FAILURE_THRESHOLD and
+CIRCUIT_OPEN_S.
 """
 
 from functools import lru_cache
 from uuid import UUID
 
+from review_service.clients.breaker import CircuitBreaker, ServiceUnavailable
 from review_service.clients.email import Email, EmailUnavailable, MailtrapSender
 from review_service.clients.users import Contact, UsersClient, UsersUnavailable
 from review_service.config import settings
@@ -18,8 +22,9 @@ SUBJECT = "How was the Event? Rate it in a minute"
 CATEGORY = "Review invitation"  # groups these emails in Mailtrap's logs and stats
 
 
-class NotificationsUnavailable(Exception):
-    """The invitation wasn't sent: G4's Users service or Mailtrap failed."""
+class NotificationsUnavailable(ServiceUnavailable):
+    """The invitation wasn't sent: G4's Users service or Mailtrap failed. `attempted` is False if
+    neither was asked (a setting is missing, or a circuit is open)."""
 
 
 class NoSuchUser(Exception):
@@ -56,18 +61,27 @@ class Notifications:
         Raises `NoSuchUser` if G4 doesn't know them any more, `NotificationsUnavailable` unless
         Mailtrap accepted the email.
         """
-        if self.email.missing:  # before asking G4: there would be no way to send it
-            raise NotificationsUnavailable(f"{' and '.join(self.email.missing)} not set")
+        # Before asking G4: there would be no way to send the email.
+        if self.email.missing:
+            missing = " and ".join(self.email.missing)
+            raise NotificationsUnavailable(f"{missing} not set", attempted=False)
+        if self.email.breaker.rejects():
+            raise NotificationsUnavailable(
+                f"{self.email.breaker.name} circuit is open: not calling it for now",
+                attempted=False,
+            )
         try:
             contact = await self.users.get_contact(user_id)
         except UsersUnavailable as exc:
-            raise NotificationsUnavailable(str(exc)) from exc
+            raise NotificationsUnavailable(str(exc), attempted=exc.attempted) from exc
         if contact is None:
             raise NoSuchUser(f"G4 has no user {user_id}")
         try:
             await self.email.send(invitation_email(contact, review_url))
         except EmailUnavailable as exc:
-            raise NotificationsUnavailable(f"Event {event_id}: {exc}") from exc
+            raise NotificationsUnavailable(
+                f"Event {event_id}: {exc}", attempted=exc.attempted
+            ) from exc
 
     async def aclose(self) -> None:
         await self.users.aclose()
@@ -76,16 +90,30 @@ class Notifications:
 
 @lru_cache
 def get_notifications() -> Notifications:
-    """Built once from the settings, and shared."""
-    users = UsersClient(settings.users_url, settings.users_service_key, settings.users_timeout_s)
+    """Built once from the settings, and shared: so are the circuit breakers' states."""
+    users = UsersClient(
+        settings.users_url,
+        settings.users_service_key,
+        settings.users_timeout_s,
+        breaker=circuit_breaker("G4 Users"),
+    )
     email = MailtrapSender(
         settings.mailtrap_api_token,
         settings.mail_from,
         settings.mailtrap_sandbox_id,
         region=settings.mailtrap_region,
         timeout=settings.mail_timeout_s,
+        breaker=circuit_breaker("Mailtrap"),
     )
     return Notifications(users, email)
+
+
+def circuit_breaker(name: str) -> CircuitBreaker:
+    return CircuitBreaker(
+        name,
+        failure_threshold=settings.circuit_failure_threshold,
+        open_for=settings.circuit_open_s,
+    )
 
 
 async def close_notifications() -> None:

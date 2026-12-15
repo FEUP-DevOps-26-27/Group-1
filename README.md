@@ -288,6 +288,51 @@ To run it now for one Event instead of waiting 2 hours, as at its invite time (s
 MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/invite_now.py <eventId>
 ```
 
+## Circuit breakers (WP5)
+
+The review invitations call two services for every email: G4's Users service, for the attendee's name and address, and Mailtrap, which sends it. Each call has one deadline for the whole of it (`USERS_TIMEOUT_S`, 5 s; `MAIL_TIMEOUT_S`, 10 s), and each service has a circuit breaker (`clients/breaker.py`, used by `clients/users.py` and `clients/email.py`):
+
+- **Closed:** calls go through. Every failure counts: a timeout, a connection error, a 5xx or 429 answer, our key or token refused. G4's 404 for a user it doesn't have and Mailtrap refusing one email (400, 422) don't: the service answered, so it works.
+- **Open:** after `CIRCUIT_FAILURE_THRESHOLD` (3) failures in a row, calls fail at once for `CIRCUIT_OPEN_S` (60 s), without touching the network. The invitation job stops its run: the invitations stay `PENDING` with no attempt used, and wait for the next run.
+- **Half-open:** after those 60 s, one trial call goes through. If it works the circuit closes; if not, it opens for another 60 s.
+
+Without it, while G4's Users service or Mailtrap is down or too slow, every invitation waits for its deadline (a run with 500 pending invitations, up to 40 minutes) and uses one of its 3 attempts, so an outage longer than 3 runs (30 minutes) gives up on every pending invitation. With it, an outage costs 3 attempts when it starts and then one trial call per run.
+
+Why these settings: only failures of the whole service count, and a run's calls are seconds apart, so 3 in a row means the service is down rather than a blip, and each failure before the circuit opens costs an invitation an attempt, so the number is kept low. 60 s is shorter than the job's 10-minute interval, so every run starts with one trial call: the first run after the service is back sends everything. G4's Users service answers in about 1.3 s; 5 s leaves room for a slow start of its function.
+
+Each instance has its own breakers, in memory. Their state is on `/metrics` once the job runs: `circuit_breaker_state{dependency="g4_users"}` and `{dependency="mailtrap"}`, 0 closed, 1 open, 2 half-open.
+
+### Demo
+
+`scripts/demo_breaker.py` runs the job for one Event every 15 s, as at its invite time (the API waits 2 h after an Event ends, then runs every 10 minutes), with the API's clients and breakers, and prints what each run did, the circuits' states and the invitations' attempts. The emails land in our Mailtrap Sandbox.
+
+```sh
+make local                                   # terminal 1: the Docker services and the API, consuming G2's and G3's messages
+
+# terminal 2: an Event that ended, with 5 attendees
+E=$(uuidgen)
+make publish type=completed event=$E
+for i in 1 2 3 4 5; do uv run --env-file config/local.env python scripts/ticket_holders.py issued --event $E --user $(uuidgen); done
+
+docker compose stop users                    # G4's Users service goes down
+MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/demo_breaker.py $E
+```
+
+Run 1: 3 invitations fail (attempt 1 of 3), the G4 Users circuit opens and the other 2 wait with no attempt used. The next runs call nobody and use no attempt. Then, in terminal 2:
+
+```sh
+docker compose start users                   # it's back: within 60 s the trial call closes the circuit and all 5 are sent
+```
+
+To slow it down past its deadline instead of stopping it, set and then remove a delay on its answers (WireMock's admin API):
+
+```sh
+curl -X POST localhost:8082/__admin/settings -H 'Content-Type: application/json' -d '{"fixedDelay": 8000}'
+curl -X POST localhost:8082/__admin/settings -H 'Content-Type: application/json' -d '{"fixedDelay": 0}'
+```
+
+With G4's own platform (`make integration`), its `users-direct` service answers on the same :8082: stop and start that one instead, with attendees registered there (`POST /users/register` through its Gateway). `CIRCUIT_OPEN_S=20` makes the wait for the trial call shorter.
+
 ## API docs
 
 With `make local` or `make dev` running, Swagger UI is at http://127.0.0.1:8000/docs (try requests from the browser) and ReDoc at http://127.0.0.1:8000/redoc.

@@ -20,8 +20,14 @@ the global ones without `.eu` (MAILTRAP_REGION=global). Any other host rejects t
 Email Sending only sends from a domain verified in Mailtrap (its demo domain delivers only to the
 account's own address); the Sandbox needs no domain. Every failure becomes `EmailUnavailable`, so
 the caller handles one exception.
+
+Each email has one deadline for the whole request (MAIL_TIMEOUT_S) and goes through a circuit
+breaker (breaker.py, #28). Every failure counts towards opening it (a timeout, a connection error,
+a 5xx or 429 answer, the token refused) except a 400 or 422, Mailtrap refusing this one email
+(`EmailRefused`): that is an answer from a Mailtrap that works.
 """
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
@@ -30,6 +36,8 @@ from typing import Literal
 
 import httpx
 
+from review_service.clients.breaker import CircuitBreaker, CircuitOpen, ServiceUnavailable
+
 log = logging.getLogger(__name__)
 
 type Region = Literal["eu", "global"]
@@ -37,10 +45,15 @@ type Region = Literal["eu", "global"]
 DOMAINS: dict[Region, str] = {"eu": "eu.mailtrap.io", "global": "mailtrap.io"}
 
 _ADDRESS = re.compile(r"[^\s\"'<>]+@[^\s\"'<>]+")  # kept out of the logs
+REFUSED = (400, 422)  # Mailtrap refused this email (e.g. its address): it works, so not a failure
 
 
-class EmailUnavailable(Exception):
-    """Mailtrap didn't accept the email (not configured, unreachable, refused it)."""
+class EmailUnavailable(ServiceUnavailable):
+    """Mailtrap didn't accept the email (not configured, circuit open, unreachable, refused it)."""
+
+
+class EmailRefused(EmailUnavailable):
+    """Mailtrap answered that it won't send this one email (400 or 422)."""
 
 
 @dataclass(frozen=True)
@@ -61,6 +74,7 @@ class MailtrapSender:
         *,
         region: Region = "eu",
         timeout: float = 10.0,
+        breaker: CircuitBreaker | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.sender = sender  # the From address, e.g. "DCN Reviews <reviews@example.org>"
@@ -71,6 +85,8 @@ class MailtrapSender:
             for name, value in (("MAILTRAP_API_TOKEN", token), ("MAIL_FROM", sender))
             if not value
         ]
+        self.timeout = timeout  # seconds, for the whole request
+        self.breaker = breaker or CircuitBreaker("Mailtrap")
         self._http = httpx.AsyncClient(
             timeout=timeout,
             transport=transport,
@@ -78,9 +94,16 @@ class MailtrapSender:
         )
 
     async def send(self, email: Email) -> None:
-        """Hand the email to Mailtrap. Raises `EmailUnavailable` unless it accepted it."""
+        """Hand the email to Mailtrap. Raises `EmailUnavailable` unless it accepted it, with
+        `attempted=False` if no request was sent (a setting is missing, or the circuit is open)."""
         if self.missing:
-            raise EmailUnavailable(f"{' and '.join(self.missing)} not set")
+            raise EmailUnavailable(f"{' and '.join(self.missing)} not set", attempted=False)
+        try:
+            await self.breaker.call(lambda: self._send(email), not_failures=(EmailRefused,))
+        except CircuitOpen as exc:
+            raise EmailUnavailable(str(exc), attempted=False) from exc
+
+    async def _send(self, email: Email) -> None:
         assert self.sender
         name, address = parseaddr(self.sender)
         body = {
@@ -96,7 +119,10 @@ class MailtrapSender:
         if email.category:
             body["category"] = email.category
         try:
-            response = await self._http.post(self.url, json=body)
+            async with asyncio.timeout(self.timeout):
+                response = await self._http.post(self.url, json=body)
+        except TimeoutError as exc:
+            raise EmailUnavailable(f"Mailtrap didn't answer within {self.timeout:g} s") from exc
         except httpx.HTTPError as exc:  # timeouts, connection errors, ...
             raise EmailUnavailable(f"Mailtrap request failed: {exc!r}") from exc
         if not response.is_success:
@@ -110,7 +136,8 @@ class MailtrapSender:
                 else logging.ERROR
             )
             log.log(level, "Mailtrap answered %s: %s", response.status_code, errors)
-            raise EmailUnavailable(f"Mailtrap answered {response.status_code}: {errors}")
+            error = EmailRefused if response.status_code in REFUSED else EmailUnavailable
+            raise error(f"Mailtrap answered {response.status_code}: {errors}")
 
     async def aclose(self) -> None:
         await self._http.aclose()

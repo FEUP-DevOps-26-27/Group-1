@@ -9,7 +9,9 @@ Each run has two steps:
 2. Send. Each PENDING invitation is emailed (clients/notifications.py, #27) and marked SENT. It is
    SKIPPED instead when the attendee has reviewed the Event by then, the Event was cancelled
    meanwhile, or G4 no longer has the user. A failed email stays PENDING and is tried again on the
-   next run, MAX_ATTEMPTS times in all; then it is SKIPPED too.
+   next run, MAX_ATTEMPTS times in all; then it is SKIPPED too. When G4's Users service or
+   Mailtrap is down, its circuit breaker opens (clients/breaker.py, #28): the run stops, and the
+   invitations wait for the next run without using an attempt.
 
 Nobody is emailed more than `max_age` (INVITATIONS_MAX_AGE_DAYS, 7 days) after an Event's invite
 time: an Event found later than that, say because the job was off, is marked done without
@@ -87,14 +89,15 @@ class RunReport:
     invited: int = 0  # invitations created for them
     too_old: int = 0  # Events found more than max_age after their invite time: nobody invited
     outcomes: Counter[Outcome] = field(default_factory=Counter)
+    waiting: int = 0  # invitations left for the next run: a service's circuit is open
 
     def log_summary(self) -> None:
-        if not (self.events or self.too_old or self.outcomes):
+        if not (self.events or self.too_old or self.outcomes or self.waiting):
             log.debug("Review invitations: nothing to do")
             return
         log.info(
             "Review invitations: Events invited %d (attendees %d), too old to invite %d; emails "
-            "sent %d, skipped %d, to try again %d, given up %d",
+            "sent %d, skipped %d, to try again %d, given up %d, waiting for the next run %d",
             self.events,
             self.invited,
             self.too_old,
@@ -102,6 +105,7 @@ class RunReport:
             self.outcomes[Outcome.SKIPPED],
             self.outcomes[Outcome.RETRYING],
             self.outcomes[Outcome.GAVE_UP],
+            self.waiting,
         )
 
 
@@ -248,9 +252,19 @@ class InvitationJob:
         async with self.sessions() as session:
             pending = (await session.execute(query)).all()
 
-        for event_id, user_id in pending:
+        for index, (event_id, user_id) in enumerate(pending):
             try:
                 outcome = await self._send_one(event_id, user_id, now)
+            except _NotCalled as exc:
+                # A circuit is open: the next invitations would fail the same way, at once.
+                report.waiting = len(pending) - index
+                log.warning(
+                    "Review invitations stopped until the next run: %s. %d invitation(s) wait, "
+                    "with no attempt used",
+                    exc,
+                    report.waiting,
+                )
+                break
             except Exception:  # a bug with one invitation mustn't stop the others
                 log.exception("Review invitation to user %s for Event %s failed", user_id, event_id)
                 continue
@@ -260,7 +274,8 @@ class InvitationJob:
     async def _send_one(self, event_id: UUID, user_id: UUID, now: datetime) -> Outcome | None:
         """Send one invitation, with its row locked until the outcome is committed.
 
-        Returns None if another instance is sending it, or it isn't PENDING any more.
+        Returns None if another instance is sending it, or it isn't PENDING any more. Raises
+        `_NotCalled`, with nothing changed, if neither service was asked (a circuit is open).
         """
         async with self.sessions.begin() as session:
             invitation = await session.scalar(
@@ -277,43 +292,55 @@ class InvitationJob:
                 log.info("Not inviting user %s for Event %s: %s", user_id, event_id, reason)
                 return Outcome.SKIPPED
 
-            invitation.attempts += 1
             try:
                 await self.notifications.send_review_invitation(
                     user_id, event_id, review_link(self.link, event_id)
                 )
+            except NotificationsUnavailable as exc:
+                if not exc.attempted:
+                    raise _NotCalled(str(exc)) from exc  # rolls back: the attempt isn't counted
+                return self._failed(invitation, exc)
             except NoSuchUser:
+                invitation.attempts += 1
                 invitation.status = InvitationStatus.SKIPPED
                 log.info(
                     "Not inviting user %s for Event %s: G4 has no such user", user_id, event_id
                 )
                 return Outcome.SKIPPED
-            except NotificationsUnavailable as exc:
-                if invitation.attempts < MAX_ATTEMPTS:
-                    log.warning(
-                        "Review invitation to user %s for Event %s failed (attempt %d of %d): %s",
-                        user_id,
-                        event_id,
-                        invitation.attempts,
-                        MAX_ATTEMPTS,
-                        exc,
-                    )
-                    return Outcome.RETRYING
-                invitation.status = InvitationStatus.SKIPPED
-                log.error(
-                    "Giving up on the review invitation to user %s for Event %s after %d "
-                    "attempts: %s",
-                    user_id,
-                    event_id,
-                    invitation.attempts,
-                    exc,
-                )
-                return Outcome.GAVE_UP
 
+            invitation.attempts += 1
             invitation.status = InvitationStatus.SENT
             invitation.sent_at = datetime.now(UTC)
             log.info("Review invitation sent to user %s for Event %s", user_id, event_id)
             return Outcome.SENT
+
+    @staticmethod
+    def _failed(invitation: ReviewInvitation, exc: NotificationsUnavailable) -> Outcome:
+        """Count the attempt that reached G4 or Mailtrap and failed; give up after the last."""
+        invitation.attempts += 1
+        if invitation.attempts < MAX_ATTEMPTS:
+            log.warning(
+                "Review invitation to user %s for Event %s failed (attempt %d of %d): %s",
+                invitation.user_id,
+                invitation.event_id,
+                invitation.attempts,
+                MAX_ATTEMPTS,
+                exc,
+            )
+            return Outcome.RETRYING
+        invitation.status = InvitationStatus.SKIPPED
+        log.error(
+            "Giving up on the review invitation to user %s for Event %s after %d attempts: %s",
+            invitation.user_id,
+            invitation.event_id,
+            invitation.attempts,
+            exc,
+        )
+        return Outcome.GAVE_UP
+
+
+class _NotCalled(Exception):
+    """Neither G4's Users service nor Mailtrap was asked: a circuit is open."""
 
 
 async def _reason_to_skip(
