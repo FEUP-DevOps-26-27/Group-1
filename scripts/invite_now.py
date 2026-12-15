@@ -2,10 +2,10 @@
 
     uv run --env-file config/local.env python scripts/invite_now.py <eventId>
 
-The job invites an Event's attendees 2 h after it ended (invite_after); this runs it for that Event
-at once, as at its invite time (so the 7-day limit doesn't apply), then prints each invitation. Run
-it again to retry the failed ones. Needs what the job needs: G4's Users service and Mailtrap
-(MAILTRAP_API_TOKEN from the shell, see the README).
+The job invites an Event's attendees INVITATIONS_DELAY_MIN after it ended (invite_after); this
+runs it for that Event at once, as at its invite time (so the 7-day limit doesn't apply), then
+prints each invitation. Run it again to retry the failed ones. Needs what the job needs: G4's Users
+service and Mailtrap (MAILTRAP_API_TOKEN from the shell, see the README).
 """
 
 import argparse

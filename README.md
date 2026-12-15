@@ -271,20 +271,20 @@ In production, set in Render: `USERS_URL` (G4's direct Users URL, as in `config/
 
 ## Review invitation job (WP5)
 
-A job in the API process (`invitations.py`, started by `main.py`) invites the attendees of each ended Event to review it (report Flow C): a run when the API starts, then one every `INVITATIONS_INTERVAL_S` (10 minutes). Each run:
+A job in the API process (`invitations.py`, started by `main.py`) invites the attendees of each ended Event to review it (report Flow C): a run when the API starts, then one every `INVITATIONS_INTERVAL_S` (60 s). Each run:
 
-1. **Invites.** For each `ENDED` Event whose invite time has come (`invite_after`, `INVITATIONS_DELAY_MIN` after it ended: 120 minutes, 2 h, by default) and whose invitations aren't done, every attendee (a valid ticket in `ticket_holders`) except the Event's promoter gets a `PENDING` row in `review_invitations`, and the Event is marked `invites_done`, in one transaction. Cancelled Events are never picked up.
+1. **Invites.** For each `ENDED` Event whose invite time has come (`invite_after`, `INVITATIONS_DELAY_MIN` after it ended: 5 minutes by default) and whose invitations aren't done, every attendee (a valid ticket in `ticket_holders`) except the Event's promoter gets a `PENDING` row in `review_invitations`, and the Event is marked `invites_done`, in one transaction. Cancelled Events are never picked up.
 2. **Sends.** Each `PENDING` invitation is emailed, with a link to review the Event (`REVIEW_LINK`, `{eventId}` replaced), and marked `SENT`. It is `SKIPPED` instead if the attendee reviewed the Event first, the Event was cancelled since, or G4 no longer has the user. A failed email stays `PENDING` and is tried again on the next run, 3 times in all; then it is `SKIPPED` too.
 
 Nobody is emailed more than `INVITATIONS_MAX_AGE_DAYS` (7) days after an Event's invite time. An Event the job finds later than that, say because it was off, is marked done without invitations, and a `PENDING` invitation that old is `SKIPPED`: an invitation weeks after the Event would be odd.
 
-The invite time is set when G2's `EventCompleted` is consumed, so a new `INVITATIONS_DELAY_MIN` applies to Events that end from then on. For a demo in production, `INVITATIONS_DELAY_MIN=5` and `INVITATIONS_INTERVAL_S=60` in Render send the invitations about 5 minutes after an Event ends instead of 2 hours; remove both afterwards.
+The invite time is set when G2's `EventCompleted` is consumed, so a new `INVITATIONS_DELAY_MIN` applies to Events that end from then on. With the defaults, an attendee is emailed 5 to 6 minutes after the Event ends.
 
 Each attendee is emailed at most once per Event: the primary key `(event_id, user_id)` inserts them once however often the job runs, and an invitation stays locked while it is sent, so two instances never send the same one.
 
 The job needs the email settings (`USERS_URL`, `USERS_SERVICE_KEY`, `MAILTRAP_API_TOKEN`, `MAIL_FROM`). Without them it doesn't start and logs which are missing; the Events wait and are invited once the settings are there, within the 7 days. `INVITATIONS_ENABLED=false` switches it off; the tests do. `REVIEW_LINK` opens the Event, with its review form, in G4's frontend: `http://localhost:5173/events?event={eventId}` locally, `https://d1ttfjw3d5itsj.cloudfront.net/events?event={eventId}` in dev and production (set it in Render).
 
-To run it now for one Event instead of waiting 2 hours, as at its invite time (so the 7-day limit doesn't apply), then print its invitations (run it again to retry the failed ones):
+To run it now for one Event instead of waiting for its invite time, as at that time (so the 7-day limit doesn't apply), then print its invitations (run it again to retry the failed ones):
 
 ```sh
 MAILTRAP_API_TOKEN=... MAILTRAP_SANDBOX_ID=... uv run --env-file config/local.env python scripts/invite_now.py <eventId>
@@ -300,13 +300,13 @@ The review invitations call two services for every email: G4's Users service, fo
 
 Without it, while G4's Users service or Mailtrap is down or too slow, every invitation waits for its deadline (a run with 500 pending invitations, up to 40 minutes) and uses one of its 3 attempts, so an outage longer than 3 runs (30 minutes) gives up on every pending invitation. With it, an outage costs 3 attempts when it starts and then one trial call per run.
 
-Why these settings: only failures of the whole service count, and a run's calls are seconds apart, so 3 in a row means the service is down rather than a blip, and each failure before the circuit opens costs an invitation an attempt, so the number is kept low. 60 s is shorter than the job's 10-minute interval, so every run starts with one trial call: the first run after the service is back sends everything. G4's Users service answers in about 1.3 s; 5 s leaves room for a slow start of its function.
+Why these settings: only failures of the whole service count, and a run's calls are seconds apart, so 3 in a row means the service is down rather than a blip, and each failure before the circuit opens costs an invitation an attempt, so the number is kept low. 60 s is no longer than the job's interval (60 s, counted from the end of each run), so every run after the circuit opened starts with one trial call: the first run after the service is back sends everything. G4's Users service answers in about 1.3 s; 5 s leaves room for a slow start of its function.
 
 Each instance has its own breakers, in memory. Their state is on `/metrics` once the job runs: `circuit_breaker_state{dependency="g4_users"}` and `{dependency="mailtrap"}`, 0 closed, 1 open, 2 half-open.
 
 ### Demo
 
-`scripts/demo_breaker.py` runs the job for one Event every 15 s, as at its invite time (the API waits 2 h after an Event ends, then runs every 10 minutes), with the API's clients and breakers, and prints what each run did, the circuits' states and the invitations' attempts. The emails land in our Mailtrap Sandbox.
+`scripts/demo_breaker.py` runs the job for one Event every 15 s, as at its invite time (the API waits 5 minutes after an Event ends, then runs every minute), with the API's clients and breakers, and prints what each run did, the circuits' states and the invitations' attempts. The emails land in our Mailtrap Sandbox.
 
 ```sh
 make local                                   # terminal 1: the Docker services and the API, consuming G2's and G3's messages

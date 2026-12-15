@@ -98,7 +98,7 @@ class ReviewableEvent(Base):
     promoter_user_id: Mapped[uuid.UUID | None]
     status: Mapped[EventStatus] = mapped_column(varchar(EventStatus, 10))
     changed_at: Mapped[datetime]
-    invite_after: Mapped[datetime | None]  # endedAt + 2 h
+    invite_after: Mapped[datetime | None]  # endedAt + INVITATIONS_DELAY_MIN
     invites_done: Mapped[bool] = mapped_column(server_default=false())
 
 

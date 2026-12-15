@@ -50,7 +50,7 @@ def build(args: argparse.Namespace) -> tuple[str, dict]:
             payload = {"eventId": event_id, "reason": "Sample", "reservationId": str(uuid4())}
             return EVENT_CANCELLED, {**header, "type": EVENT_CANCELLED, "payload": payload}
         case "poison":
-            # Valid, so the consumer accepts it, but the last instant of year 9999 plus the 2 h
+            # Valid, so the consumer accepts it, but the last instant of year 9999 plus the
             # invitation delay overflows, so the handler raises every time (WP4 demo).
             payload = {
                 "eventId": event_id,

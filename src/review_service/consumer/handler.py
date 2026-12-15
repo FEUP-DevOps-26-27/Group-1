@@ -25,7 +25,7 @@ from review_service.models import EventStatus, ProcessedMessage, ReviewableEvent
 
 log = logging.getLogger(__name__)
 
-# attendees are invited INVITATIONS_DELAY_MIN after the Event ends: 2 h by default (report §5.1)
+# attendees are invited INVITATIONS_DELAY_MIN after the Event ends: 5 minutes by default
 INVITE_DELAY = timedelta(minutes=settings.invitations_delay_min)
 
 

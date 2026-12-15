@@ -582,7 +582,7 @@ async def test_starts_with_the_email_settings(
     tasks = invitations.start()
     await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
 
-    assert started == [600.0]
+    assert started == [60.0]
     assert [task.get_name() for task in tasks] == ["review-invitations"]
 
 
@@ -622,22 +622,22 @@ def test_it_can_be_switched_off(email_settings: None, monkeypatch: pytest.Monkey
 # ---- The invite time's delay (INVITATIONS_DELAY_MIN) --------------------------------------------
 
 
-def test_the_invite_delay_is_2_hours_unless_set() -> None:
-    """An Event's invite time is 2 h after it ended (report §5.1), unless INVITATIONS_DELAY_MIN
-    says otherwise, say 5 minutes for a demo in production; the consumer reads it at startup."""
+def test_the_invite_delay_is_5_minutes_unless_set() -> None:
+    """An Event's invite time is 5 minutes after it ended, unless INVITATIONS_DELAY_MIN says
+    otherwise; the consumer reads it at startup."""
     from review_service.consumer.handler import INVITE_DELAY
 
-    assert Settings().invitations_delay_min == 120
-    assert str(INVITE_DELAY) == "2:00:00"
+    assert Settings().invitations_delay_min == 5
+    assert str(INVITE_DELAY) == "0:05:00"
     script = "from review_service.consumer.handler import INVITE_DELAY; print(INVITE_DELAY)"
     run = subprocess.run(
         [sys.executable, "-c", script],
-        env={**os.environ, "INVITATIONS_DELAY_MIN": "5"},
+        env={**os.environ, "INVITATIONS_DELAY_MIN": "120"},
         capture_output=True,
         text=True,
         check=True,
     )
-    assert run.stdout.strip() == "0:05:00"
+    assert run.stdout.strip() == "2:00:00"
 
 
 def test_the_invite_delay_cant_be_negative() -> None:
