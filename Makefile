@@ -17,7 +17,7 @@ G4_SECRETS := $(G4_REPO)/dcn_architecture/.env
 G4_ENV = $(if $(g4),--env-file $(G4_SECRETS))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison demo-reads demo-rules token migrate migration \
+.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison inject demo-reads demo-rules token migrate migration \
 	downgrade psql \
 	reset-dev traffic test coverage lint format openapi clean
 
@@ -78,6 +78,11 @@ publish: ## Publish a sample G2 message: make publish type=completed|cancelled|i
 
 poison: ## Publish a message the handler always fails on, to watch the retries and the dead-letter queue
 	$(RUN) $(G4_ENV) python scripts/publish.py poison
+
+# Straight into our own queue, through a private g1.test exchange, as us: safe on G4's real broker
+# (ENV=prod reaches the consumer on Render), since no other group sees it. duplicate needs msg=.
+inject: ## Send a test message to our own queue: make inject ENV=prod type=malformed|invalid|duplicate|poison [msg=<id>]
+	$(RUN) python scripts/inject.py $(or $(type),malformed) $(if $(msg),--msg $(msg)) $(if $(event),--event $(event))
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
 demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still work: make demo-reads [docker=1]
