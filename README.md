@@ -62,7 +62,7 @@ The stand-ins use the same ports and users as G4's local platform, but fixed pas
 
 ### Who can't review, in production
 
-`make demo-rules` sends production, through G4's Gateway with tokens from G4's Users service, the requests our rules refuse, and prints each answer. The users are G4 accounts made for the demo: `UserNotLoggedIn@gmail.com` sends no token, `UserWithNoTickets@gmail.com` holds no ticket, and `johndevops@gmail.com` (or `reviewer=<email>`) has already reviewed something. They share one password, `DEMO_PASSWORD` in the git-ignored `.env` (see `.env.example`); unset, it asks for it. No token is printed.
+`make demo` sends production, through G4's Gateway with tokens from G4's Users service, the requests our rules refuse, and prints each answer. The users are G4 accounts made for the demo: `UserNotLoggedIn@gmail.com` sends no token, `UserWithNoTickets@gmail.com` holds no ticket, and `johndevops@gmail.com` (or `reviewer=<email>`) has already reviewed something. They share one password, `DEMO_PASSWORD` in the git-ignored `.env` (see `.env.example`); unset, it asks for it. No token is printed. `make demo verbose=1` also prints each request as sent (method, URL, whose token, body) and the answer's whole body, such as the error's `detail`.
 
 | Request | Answer |
 |---|---|
