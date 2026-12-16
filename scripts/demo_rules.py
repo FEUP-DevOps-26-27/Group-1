@@ -1,7 +1,8 @@
 """Who can't review: send production the requests our rules refuse, as real G4 users.
 
-    make demo-rules                       # DEMO_PASSWORD from .env, or it asks for it
-    make demo-rules reviewer=<email>      # another user who already reviewed something
+    make demo                             # DEMO_PASSWORD from .env, or it asks for it
+    make demo verbose=1                   # also each request as sent, and the answer's body
+    make demo reviewer=<email>            # another user who already reviewed something
 
 Each request goes through G4's Gateway with a login token from G4's Users service, like the
 frontend's, and carries an X-Request-ID starting with `demo-rules-`. That ID is the request_id
@@ -10,7 +11,7 @@ in our logs, so search Render's logs for "demo-rules" to see each request arrive
 Nothing is created or changed: every request must be refused. The one that could succeed, an
 ended Event the user might hold a ticket for, is checked with G3 first and skipped if they do.
 The demo accounts share one password: DEMO_PASSWORD (in the git-ignored .env, which `make
-demo-rules` reads), or it asks for it once. No token is printed. It exits with 1 if any answer
+demo` reads), or it asks for it once. No token is printed. It exits with 1 if any answer
 isn't the expected one.
 """
 
@@ -70,14 +71,17 @@ def log_in(http: httpx.Client, email: str) -> User:
 
 
 class Checks:
-    def __init__(self, http: httpx.Client) -> None:
-        self.http, self.failed, self.n = http, 0, 0
+    def __init__(self, http: httpx.Client, verbose: bool = False) -> None:
+        self.http, self.verbose, self.failed, self.n = http, verbose, 0, 0
+        self.spaced = False  # the last line printed was blank (verbose mode)
 
     def section(self, title: str) -> None:
-        print(f"\n{title}")
+        print(title if self.spaced else f"\n{title}")
+        self.spaced = False
 
     def skip(self, why: str) -> None:
         print(f"  skipped: {why}")
+        self.spaced = False
 
     def expect(
         self, label: str, expected: int, method: str, url: str, user: User | None, body=None
@@ -95,6 +99,19 @@ class Checks:
         self.failed += not ok
         mark = "ok" if ok else f"!! expected {expected}"
         print(f"  {label:<50} {resp.status_code} {code:<20} {mark:<4}  {request_id}")
+        if self.verbose:
+            show(method, url, user, body, resp)
+            self.spaced = True
+
+
+def show(method: str, url: str, user: User | None, body, resp: httpx.Response) -> None:
+    """The request as sent, naming the token's user instead of printing it, and the answer."""
+    print(f"      {method} {url}")
+    print(f"      Authorization: {f'Bearer <{user.email} token>' if user else '(none)'}")
+    if body is not None:
+        print(f"      {json.dumps(body)}")
+    print(f"      → {resp.status_code} {resp.text.strip()[:400]}")
+    print()
 
 
 def review(event_id: str, target: str = "EVENT", rating: int = 5) -> dict:
@@ -109,6 +126,9 @@ def main() -> int:
     parser.add_argument(
         "--reviewed-event", default=REVIEWED_EVENT, help="one the reviewer reviewed"
     )
+    parser.add_argument(
+        "--verbose", action="store_true", help="print each request as sent, and the answer's body"
+    )
     args = parser.parse_args()
 
     with httpx.Client(timeout=60) as http:  # Render's free instance may be waking up
@@ -120,7 +140,7 @@ def main() -> int:
             for e in http.get(f"{GATEWAY}/events").json().get("items", [])
             if e.get("status") == "PUBLISHED"
         ]
-        check = Checks(http)
+        check = Checks(http, args.verbose)
         print(f"\n{'request':<52} {'answer':<25} {'':<4}  X-Request-ID (search Render's logs)")
 
         check.section(f"Not logged in ({NOT_LOGGED_IN} sends no token)")
