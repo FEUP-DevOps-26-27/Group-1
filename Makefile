@@ -17,7 +17,7 @@ G4_SECRETS := $(G4_REPO)/dcn_architecture/.env
 G4_ENV = $(if $(g4),--env-file $(G4_SECRETS))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison inject demo-reads demo-rules token migrate migration \
+.PHONY: help setup dev local up stack down reset-local logs integration integration-down api run consume publish poison inject demo-reads demo-rules demo token migrate migration \
 	downgrade psql \
 	reset-dev traffic test coverage lint format openapi clean
 
@@ -90,8 +90,10 @@ demo-reads: ## Resilience demo: stop the fake Tickets and show the reads still w
 
 # Production, through G4's Gateway, as G4's demo accounts (their password: DEMO_PASSWORD in .env):
 # only requests that must be refused. Each one's X-Request-ID starts with demo-rules- (Render's logs).
-demo: ## Who can't review, live: send production the requests our rules refuse: make demo-rules [reviewer=<email> reviewed=<eventId>]
+demo-rules: ## Who can't review, live: send production the requests our rules refuse: make demo-rules [reviewer=<email> reviewed=<eventId>]
 	uv run $(if $(wildcard .env),--env-file .env) python scripts/demo_rules.py $(if $(reviewer),--reviewer $(reviewer)) $(if $(reviewed),--reviewed-event $(reviewed))
+
+demo: demo-rules ## Short name for demo-rules
 
 # docker=1: for the API container (`make stack`), which knows the Gateway as http://gateway:8080.
 traffic: ## Send a mix of requests for a minute, to watch Grafana move: make traffic [seconds=60] [rate=10]
